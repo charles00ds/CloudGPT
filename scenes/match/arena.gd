@@ -1,0 +1,384 @@
+extends Node3D
+## Test-arena adapter. The model owns commands, movement and state.
+
+const Command := preload("res://scripts/commands/match_command.gd")
+const Simulation := preload("res://scripts/simulation/match_simulation.gd")
+const Selection := preload("res://scripts/selection/match_selection.gd")
+const SelectionOverlay := preload("res://scripts/selection/selection_overlay.gd")
+
+const PLAYER: int = 1
+const CAMERA_SPEED: float = 11.0
+const DRAG_PIXELS: float = 7.0
+const SEED: int = 18081
+const ARENA := Rect2i(-13, -10, 26, 20)
+const CAMERA_OFFSET := Vector3(11.0, 15.0, 13.0)
+const FRIENDLY := Color("#58d7e4")
+const OPPONENT := Color("#e7a56c")
+
+var simulation: Simulation
+var selection := Selection.new()
+var camera := Camera3D.new()
+var camera_target := Vector3.ZERO
+var status := Label.new()
+var overlay := SelectionOverlay.new()
+var views: Dictionary[int, Node3D] = {}
+var rings: Dictionary[int, MeshInstance3D] = {}
+var pressed_keys: Dictionary[int, bool] = {}
+var start_pointer := Vector2.ZERO
+var pointer_down: bool = false
+var attack_target_pending: bool = false
+var focused: bool = true
+var accumulator: float = 0.0
+var last_group: int = 0
+var last_group_msec: int = 0
+var reported_arrival: Dictionary[int, bool] = {}
+
+
+func _ready() -> void:
+	var blocked: Array[Vector2i] = [
+		Vector2i(-1, -3), Vector2i(-1, -2), Vector2i(-1, -1),
+		Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1),
+		Vector2i(1, 1), Vector2i(3, -4), Vector2i(4, -4),
+	]
+	simulation = Simulation.new(ARENA, blocked, SEED)
+	_build_stage(blocked)
+	var starts: Array[Vector2i] = [
+		Vector2i(-6, 2), Vector2i(-5, 2), Vector2i(-6, 3), Vector2i(-5, 3),
+		Vector2i(6, -3), Vector2i(7, -4),
+	]
+	for index in starts.size():
+		var player := PLAYER if index < 4 else 2
+		var id := index + 1
+		simulation.add_unit(id, player, starts[index])
+		_build_unit(id, player, starts[index])
+	simulation.command_resolved.connect(_show_result)
+	simulation.unit_stepped.connect(_on_unit_step)
+	_build_overlay()
+	_update_camera(0.0)
+	_show_selection()
+	print("IRON_FRONT_ARENA_READY seed=", SEED)
+
+
+func _process(delta: float) -> void:
+	if not focused:
+		return
+	accumulator += minf(delta, Simulation.TICK_SECONDS * 4.0)
+	while accumulator >= Simulation.TICK_SECONDS:
+		simulation.advance()
+		accumulator -= Simulation.TICK_SECONDS
+	_update_camera(delta)
+	for id in views:
+		var unit := simulation.units[id]
+		var elapsed: float = float(simulation.tick - unit.step_tick) + accumulator / Simulation.TICK_SECONDS
+		var weight := clampf(elapsed / Simulation.STEP_TICKS, 0.0, 1.0)
+		views[id].position = _cell_position(unit.previous_cell).lerp(_cell_position(unit.cell), weight)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		focused = false
+		accumulator = 0.0
+		pressed_keys.clear()
+		pointer_down = false
+		attack_target_pending = false
+		overlay.is_dragging = false
+		overlay.queue_redraw()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		focused = true
+
+
+func _input(event: InputEvent) -> void:
+	if pointer_down and event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			_finish_pointer(button)
+			get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and pointer_down:
+		var motion := event as InputEventMouseMotion
+		overlay.selection_rect = Rect2(start_pointer, motion.position - start_pointer).abs()
+		overlay.is_dragging = start_pointer.distance_to(motion.position) >= DRAG_PIXELS
+		overlay.queue_redraw()
+	elif event is InputEventMouseButton:
+		_mouse_button(event as InputEventMouseButton)
+	elif event is InputEventKey:
+		_key(event as InputEventKey)
+
+
+func _mouse_button(event: InputEventMouseButton) -> void:
+	match event.button_index:
+		MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				pointer_down = true
+				start_pointer = event.position
+		MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				attack_target_pending = false
+				_issue(Command.Kind.MOVE, _screen_cell(event.position))
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+			if event.pressed:
+				var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+				camera.size = clampf(camera.size + direction * 1.6, 10.0, 29.0)
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+
+
+func _finish_pointer(event: InputEventMouseButton) -> void:
+	pointer_down = false
+	overlay.is_dragging = false
+	overlay.queue_redraw()
+	if attack_target_pending:
+		_issue(Command.Kind.ATTACK_MOVE, _screen_cell(event.position))
+		attack_target_pending = false
+	else:
+		_select_at(event.position, event.shift_pressed)
+
+func _key(event: InputEventKey) -> void:
+	var key := event.physical_keycode
+	if event.echo:
+		return
+	if not event.pressed:
+		pressed_keys.erase(key)
+		return
+	if event.meta_pressed or event.alt_pressed:
+		return
+	if key >= KEY_1 and key <= KEY_9:
+		var slot := key - KEY_0
+		if event.ctrl_pressed or event.shift_pressed:
+			selection.assign_group(slot)
+			status.text = "Control group %d saved" % slot
+			print("IRON_FRONT_ARENA_GROUP_SAVED=", slot, " units=", selection.selected.size())
+		else:
+			selection.recall_group(slot)
+			_show_selection()
+			var now := Time.get_ticks_msec()
+			if last_group == slot and now - last_group_msec <= 330 and not selection.selected.is_empty():
+				_center_selection()
+			last_group = slot
+			last_group_msec = now
+		get_viewport().set_input_as_handled()
+		return
+	if event.ctrl_pressed or event.shift_pressed:
+		return
+	if key == KEY_ESCAPE and attack_target_pending:
+		attack_target_pending = false
+		_show_selection()
+	elif key == KEY_A and not selection.selected.is_empty():
+		attack_target_pending = true
+		status.text = "Attack-move: click a destination"
+	elif key == KEY_S and not selection.selected.is_empty():
+		_issue(Command.Kind.STOP)
+	elif key == KEY_H and not selection.selected.is_empty():
+		_issue(Command.Kind.HOLD)
+	elif key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_LEFT, KEY_DOWN, KEY_RIGHT]:
+		pressed_keys[key] = true
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _select_at(pointer: Vector2, toggle: bool) -> void:
+	var ids: Array[int] = []
+	var click := pointer.distance_to(start_pointer) < DRAG_PIXELS
+	var best_distance := 22.0
+	var rect := Rect2(start_pointer, pointer - start_pointer).abs()
+	for id in views:
+		if simulation.units[id].player_id != PLAYER:
+			continue
+		var screen := camera.unproject_position(views[id].position + Vector3.UP * 0.3)
+		if click:
+			var distance := screen.distance_to(pointer)
+			if distance < best_distance:
+				best_distance = distance
+				ids.assign([id])
+		elif rect.has_point(screen):
+			ids.append(id)
+	selection.set_units(ids, toggle)
+	_show_selection()
+
+
+func _show_selection() -> void:
+	for id in rings:
+		rings[id].visible = selection.selected.has(id)
+	status.text = "%d selected" % selection.selected.size()
+	print("IRON_FRONT_ARENA_SELECTED=", selection.selected.size())
+
+
+func _issue(kind: Command.Kind, target: Vector2i = Vector2i.ZERO) -> void:
+	simulation.enqueue(Command.new(PLAYER, selection.selected, kind, target, simulation.tick + 1))
+
+
+func _show_result(command: Command, accepted: bool, reason: String) -> void:
+	if not accepted:
+		status.text = reason
+		return
+	for id in command.units:
+		reported_arrival.erase(id)
+	var names := ["Move", "Attack-move", "Stop", "Hold"]
+	status.text = "%s · %d selected" % [names[command.kind], selection.selected.size()]
+	print("IRON_FRONT_ARENA_ORDER=", names[command.kind], " units=", command.units.size())
+
+
+func _on_unit_step(id: int, _previous: Vector2i, cell: Vector2i, _tick: int) -> void:
+	if cell == simulation.units[id].goal and not reported_arrival.has(id):
+		reported_arrival[id] = true
+		print("IRON_FRONT_ARENA_ARRIVED=", id, " cell=", cell)
+
+
+func _center_selection() -> void:
+	var center := Vector3.ZERO
+	for id in selection.selected:
+		center += views[id].position
+	camera_target = center / selection.selected.size()
+
+
+func _update_camera(delta: float) -> void:
+	var horizontal := int(pressed_keys.has(KEY_RIGHT) or pressed_keys.has(KEY_D)) - int(pressed_keys.has(KEY_LEFT) or pressed_keys.has(KEY_A))
+	var vertical := int(pressed_keys.has(KEY_DOWN) or pressed_keys.has(KEY_S)) - int(pressed_keys.has(KEY_UP) or pressed_keys.has(KEY_W))
+	var right := Vector3(CAMERA_OFFSET.z, 0.0, -CAMERA_OFFSET.x).normalized()
+	var back := Vector3(CAMERA_OFFSET.x, 0.0, CAMERA_OFFSET.z).normalized()
+	camera_target += (right * horizontal + back * vertical).normalized() * CAMERA_SPEED * delta
+	camera_target.x = clampf(camera_target.x, ARENA.position.x, ARENA.end.x - 1)
+	camera_target.z = clampf(camera_target.z, ARENA.position.y, ARENA.end.y - 1)
+	camera.look_at_from_position(camera_target + CAMERA_OFFSET, camera_target)
+
+
+func _screen_cell(screen: Vector2) -> Vector2i:
+	var ray_origin := camera.project_ray_origin(screen)
+	var ray_direction := camera.project_ray_normal(screen)
+	var intersection: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ray_origin, ray_direction)
+	if intersection == null:
+		return ARENA.end
+	var world := intersection as Vector3
+	return Vector2i(roundi(world.x), roundi(world.z))
+
+
+func _cell_position(cell: Vector2i) -> Vector3:
+	return Vector3(cell.x, 0.0, cell.y)
+
+
+func _build_stage(blocked: Array[Vector2i]) -> void:
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world.environment.ambient_light_color = Color("#aec4de")
+	world.environment.ambient_light_energy = 0.7
+	add_child(world)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-54.0, -30.0, 0.0)
+	sun.light_energy = 1.2
+	add_child(sun)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 20.0
+	camera.current = true
+	add_child(camera)
+	var floor := _box(Vector3(ARENA.size.x, 0.12, ARENA.size.y), Color("#263649"))
+	floor.position = Vector3(-0.5, -0.07, -0.5)
+	add_child(floor)
+	var visual_rng := RandomNumberGenerator.new()
+	visual_rng.seed = SEED
+	for cell in blocked:
+		var height := visual_rng.randf_range(0.42, 0.86)
+		var obstacle := _box(Vector3(0.94, height, 0.94), Color("#575e6d"))
+		obstacle.position = _cell_position(cell) + Vector3.UP * height / 2.0
+		add_child(obstacle)
+	var grid_mesh := ImmediateMesh.new()
+	grid_mesh.surface_begin(Mesh.PRIMITIVE_LINES, _material(Color("#354863"), true))
+	for x in range(ARENA.position.x, ARENA.end.x + 1):
+		grid_mesh.surface_add_vertex(Vector3(x - 0.5, 0.003, ARENA.position.y - 0.5))
+		grid_mesh.surface_add_vertex(Vector3(x - 0.5, 0.003, ARENA.end.y - 0.5))
+	for z in range(ARENA.position.y, ARENA.end.y + 1):
+		grid_mesh.surface_add_vertex(Vector3(ARENA.position.x - 0.5, 0.003, z - 0.5))
+		grid_mesh.surface_add_vertex(Vector3(ARENA.end.x - 0.5, 0.003, z - 0.5))
+	grid_mesh.surface_end()
+	var grid_view := MeshInstance3D.new()
+	grid_view.mesh = grid_mesh
+	add_child(grid_view)
+
+
+func _build_unit(id: int, owner: int, cell: Vector2i) -> void:
+	var view := Node3D.new()
+	view.position = _cell_position(cell)
+	add_child(view)
+	views[id] = view
+	var color := FRIENDLY if owner == PLAYER else OPPONENT
+	var body := _box(Vector3(0.64, 0.34, 0.68), color)
+	body.position.y = 0.21
+	view.add_child(body)
+	var turret := _box(Vector3(0.33, 0.16, 0.49), color.lightened(0.37))
+	turret.position.y = 0.46
+	view.add_child(turret)
+	var ring := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.39
+	ring_mesh.outer_radius = 0.46
+	ring_mesh.rings = 16
+	ring_mesh.ring_segments = 6
+	ring_mesh.material = _material(color, true)
+	ring.mesh = ring_mesh
+	ring.position.y = 0.03
+	ring.visible = false
+	view.add_child(ring)
+	rings[id] = ring
+
+
+func _box(dimensions: Vector3, color: Color) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = dimensions
+	box.material = _material(color)
+	instance.mesh = box
+	return instance
+
+
+func _material(color: Color, unlit: bool = false) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	if unlit:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return material
+
+
+func _build_overlay() -> void:
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	canvas.add_child(overlay)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var header := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#122033")
+	style.content_margin_left = 20.0
+	style.content_margin_right = 20.0
+	style.content_margin_top = 12.0
+	style.content_margin_bottom = 12.0
+	header.add_theme_stylebox_override("panel", style)
+	canvas.add_child(header)
+	header.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var row := HBoxContainer.new()
+	header.add_child(row)
+	var title := Label.new()
+	title.text = "IRON FRONT  /  FIELD MANEUVERS"
+	title.add_theme_font_size_override("font_size", 20)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	row.add_child(status)
+	var back := Button.new()
+	back.text = "Back to relay"
+	back.focus_mode = Control.FOCUS_NONE
+	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn"))
+	row.add_child(back)
+
+	var footer := PanelContainer.new()
+	footer.add_theme_stylebox_override("panel", style)
+	canvas.add_child(footer)
+	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE)
+	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var help := Label.new()
+	help.text = "Click / drag select · Right-click move · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
+	footer.add_child(help)
