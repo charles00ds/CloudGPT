@@ -101,23 +101,34 @@ func _plan_formation(command: Command) -> bool:
 		if not selected_ids.has(unit.id):
 			reserved[unit.cell] = true
 			reserved[unit.goal] = true
+	var slots: Array[Vector2i] = []
+	for candidate in candidates:
+		if not reserved.has(candidate) and not grid.route(command.target, candidate).is_empty():
+			slots.append(candidate)
+			if slots.size() == command.units.size():
+				break
+	if slots.size() != command.units.size():
+		return false
+
+	# Keep units already in a destination slot there, so repeat orders cannot demand a swap.
 	var planned: Dictionary[int, Array] = {}
 	for id in command.units:
 		var unit := units[id]
 		if grid.route(unit.cell, command.target).is_empty():
 			return false
-		for candidate in candidates:
-			if reserved.has(candidate):
-				continue
-			var path := grid.route(unit.cell, candidate, occupied)
-			if path.is_empty():
-				path = grid.route(unit.cell, candidate)
-			if not path.is_empty():
-				planned[id] = path
-				reserved[candidate] = true
-				break
-		if not planned.has(id):
-			return false
+		if slots.has(unit.cell):
+			planned[id] = [unit.cell]
+			slots.erase(unit.cell)
+
+	for id in command.units:
+		if planned.has(id):
+			continue
+		var unit := units[id]
+		var slot := slots.pop_front() as Vector2i
+		var path := grid.route(unit.cell, slot, occupied)
+		if path.is_empty():
+			path = grid.route(unit.cell, slot)
+		planned[id] = path
 	for id in command.units:
 		var unit := units[id]
 		unit.path.assign(planned[id])
