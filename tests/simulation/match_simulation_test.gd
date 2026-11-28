@@ -12,6 +12,7 @@ func _initialize() -> void:
 	_test_unreachable_destination()
 	_test_group_converges_without_stacking()
 	_test_occupied_path_detour()
+	_test_repeat_formation_order_keeps_occupied_slots()
 	_test_control_groups()
 	if failures == 0:
 		print("IRON_FRONT_SIMULATION_TESTS_PASSED")
@@ -107,6 +108,18 @@ func _test_occupied_path_detour() -> void:
 		game.advance()
 		_check(game.units[1].cell != game.units[2].cell, "Detour must never overlap the new occupant")
 	_check(game.units[1].cell == Vector2i(5, 1), "Moving unit must detour around a newly occupied route")
+
+
+func _test_repeat_formation_order_keeps_occupied_slots() -> void:
+	var game := Simulation.new(Rect2i(0, 0, 8, 8), [], 24)
+	var center := Vector2i(4, 4)
+	var flank := Vector2i(4, 3)
+	game.add_unit(1, 1, flank)
+	game.add_unit(2, 1, center)
+	game.enqueue(Command.new(1, [1, 2], Command.Kind.MOVE, center, 1))
+	game.advance()
+	_check(game.units[1].cell == flank and game.units[1].path.is_empty(), "An occupied flank is already in formation")
+	_check(game.units[2].cell == center and game.units[2].path.is_empty(), "A formation order must not swap adjacent teammates")
 
 
 func _test_control_groups() -> void:
