@@ -252,7 +252,8 @@ func _add_structure(structure: Structure) -> void:
 func _complete_structure(structure: Structure) -> void:
 	_remove_structure(structure)
 	_add_structure(structure)
-	print("IRON_FRONT_STRUCTURE_READY=", structure.kind)
+	if structure.player_id == _player:
+		print("IRON_FRONT_STRUCTURE_READY=", structure.kind)
 
 
 func _remove_structure(structure: Structure) -> void:
