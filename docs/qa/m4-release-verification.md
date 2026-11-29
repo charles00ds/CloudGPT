@@ -1,6 +1,20 @@
 # IRON FRONT M4 release verification
 
-**Status:** Release sign-off is pending. The exported build was tested at `88e91862cba7feaeeab94f732f814f37746186d3` on November 29, 2026. The QA host ran Linux x86-64 on an AMD EPYC 9V74 with 9 logical processors and 9.73 GiB of reported memory. The host exposed no DRM GPU device. Browser rendering used software.
+**Release sign-off remains pending.** Both browser fixes passed an independent recheck on November 29, 2026, at integrated commit `44dacf3884f40a0e8887dee0e69ecfa4152a2b2b`.
+
+## Integrated candidate recheck
+
+Godot 4.7.2 imported and booted the candidate, passed the native settings suite and exported the production Web build. Loopback HTTPS served the WebAssembly binary as `application/wasm`. Chrome for Testing 151.0.7922.34 headless shell with software rendering passed these checks.
+
+- The checked-in settings fixture exported against the production shell, saved an IndexedDB record, reloaded persisted settings, and retained session settings when storage was denied.
+- The browser accessibility suite verified named controls, keyboard focus, synchronized faction and map choices, seed validation, skirmish launch, pause and resume, confirmation controls, training entry, and narrow layout.
+- The semantic training check completed field training, moved through the browser results controls to skirmish, and returned to Operations. The original scanner and canvas keyboard smoke also passed.
+
+The Linux executor exposed no GPU device nodes, and its Unix stream socket probe failed with `EPERM`, matching the earlier desktop Chrome and Edge launch restriction. A supported desktop Safari target was unavailable. The 720p integrated-GPU performance and memory targets, full desktop Chrome and Edge, and desktop Safari still require verification. The earlier software-rendered soak is recorded below.
+
+## Prior candidate coverage
+
+The exported build was tested at `88e91862cba7feaeeab94f732f814f37746186d3` on November 29, 2026. The QA host ran Linux x86-64 on an AMD EPYC 9V74 with 9 logical processors and 9.73 GiB of reported memory. The host exposed no DRM GPU device. Browser rendering used software.
 
 ## Desktop-browser coverage
 
@@ -26,7 +40,7 @@ Chrome software-rendered browser tests covered the Meridian and Forge factions o
 
 ## Reproducible settings smoke defect
 
-With the pinned Godot templates installed, running `python tests/settings/browser_settings_smoke.py` on the tested commit exits while exporting the fixture with `Could not read HTML shell: "res://web/runtime/shell.html"`. The fixture copies `export_presets.cfg` but omits the custom shell requested by that preset. A temporary diagnostic copy that also copied `web/runtime/shell.html` passed real IndexedDB save/reload and the session fallback with storage denied. The checked-in entry point still needs that fixture repair.
+With the pinned Godot templates installed, running `python tests/settings/browser_settings_smoke.py` on the tested commit exits while exporting the fixture with `Could not read HTML shell: "res://web/runtime/shell.html"`. The fixture copies `export_presets.cfg` but omits the custom shell requested by that preset. A temporary diagnostic copy that also copied `web/runtime/shell.html` passed real IndexedDB save/reload and the session fallback with storage denied. The checked-in entry point remained broken at that commit.
 
 ## Extended runs and remaining gates
 
