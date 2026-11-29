@@ -1,6 +1,8 @@
 extends Node3D
 ## Economy sidebar and field markers for the browser test arena.
 
+const Factions := preload("res://data/factions/match_factions.gd")
+const Profile := preload("res://data/units/slice/combat_profile.gd")
 const Catalog := preload("res://data/buildings/match_catalog.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
@@ -15,7 +17,7 @@ var _simulation: Simulation
 var _player: int
 var _build_buttons: Dictionary[StringName, Button] = {}
 var _train_buttons: Dictionary[StringName, Button] = {}
-var _structure_views: Dictionary[int, MeshInstance3D] = {}
+var _structure_views: Dictionary[int, Node3D] = {}
 var _deposit_views: Dictionary[Vector2i, MeshInstance3D] = {}
 var _displayed_jobs: Array[int] = []
 var _hud_title := Label.new()
@@ -66,7 +68,7 @@ func update_hover(cell: Vector2i) -> void:
 	_ghost.visible = _simulation.grid.bounds.has_point(cell)
 	var size: Vector2i = Catalog.BUILDINGS[_placing].size
 	_ghost.position = _footprint_center(Rect2i(cell, size), 0.16)
-	var reason := _simulation.economy.placement_error(_player, _placing, cell)
+	var reason := _simulation.placement_error(_player, _placing, cell)
 	_ghost_material.albedo_color = Color(0.32, 0.91, 0.72, 0.52) if reason.is_empty() else Color(0.95, 0.29, 0.36, 0.58)
 	_instruction.text = "Click the field to build" if reason.is_empty() else reason
 
@@ -78,7 +80,7 @@ func cancel_placement() -> void:
 
 
 func submit_placement(cell: Vector2i) -> void:
-	var reason := _simulation.economy.placement_error(_player, _placing, cell)
+	var reason := _simulation.placement_error(_player, _placing, cell)
 	if not reason.is_empty():
 		_instruction.text = reason
 		return
@@ -114,7 +116,9 @@ func _refresh() -> void:
 		power.y, power.x, economy.population(_player), economy.UNIT_CAP
 	]
 	if power.y > power.x:
-		_power.text += "\nLow power · training slowed"
+		_power.text += "\nLow power · training at 50%"
+		if _simulation.fog.tracks(_player):
+			_power.text += "\nPowered defenses offline"
 	for kind in _build_buttons:
 		var reason := economy.building_requirement(_player, kind)
 		_update_availability(_build_buttons[kind], reason)
@@ -122,8 +126,13 @@ func _refresh() -> void:
 		var location := economy.training_site(_player, kind)
 		var reason := economy.training_error(_player, location, kind)
 		_update_availability(_train_buttons[kind], reason)
+	for id in _structure_views:
+		var structure: Structure = economy.structures[id]
+		_structure_views[id].visible = structure.player_id == _player or _simulation.fog.area_visible(_player, structure.footprint)
 	for cell in _deposit_views:
-		if economy.deposits[cell] == 0 and not _deposit_views[cell].has_meta("depleted"):
+		var state := _simulation.fog.state_at(_player, cell)
+		_deposit_views[cell].visible = state != _simulation.fog.State.UNEXPLORED
+		if state == _simulation.fog.State.VISIBLE and economy.deposits[cell] == 0 and not _deposit_views[cell].has_meta("depleted"):
 			var view := _deposit_views[cell]
 			var material := view.mesh.material as StandardMaterial3D
 			material.emission_enabled = false
@@ -134,7 +143,8 @@ func _refresh() -> void:
 
 func _update_availability(button: Button, reason: String) -> void:
 	button.disabled = not reason.is_empty()
-	button.tooltip_text = reason
+	var details: String = button.get_meta(&"catalog_tooltip")
+	button.tooltip_text = details if reason.is_empty() else "%s\nUnavailable: %s" % [details, reason]
 
 
 func _refresh_jobs() -> void:
@@ -191,17 +201,11 @@ func _build_sidebar() -> void:
 	stack.add_child(_hud_title)
 	stack.add_child(_power)
 	_add_section(stack, "Build structures")
-	for kind in BUILD_OPTIONS:
-		var button := _catalog_button(Catalog.BUILDINGS[kind])
-		button.pressed.connect(_begin_placement.bind(kind))
-		stack.add_child(button)
-		_build_buttons[kind] = button
+	for kind: StringName in BUILD_OPTIONS:
+		_add_build_button(stack, kind)
 	_add_section(stack, "Train units")
-	for kind in TRAIN_OPTIONS:
-		var button := _catalog_button(Catalog.UNITS[kind])
-		button.pressed.connect(_train.bind(kind))
-		stack.add_child(button)
-		_train_buttons[kind] = button
+	for kind: StringName in TRAIN_OPTIONS:
+		_add_train_button(stack, kind)
 	var order_header := HBoxContainer.new()
 	var order_title := Label.new()
 	order_title.text = "Orders"
@@ -219,7 +223,30 @@ func _build_sidebar() -> void:
 	_instruction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_instruction.add_theme_font_size_override("font_size", 13)
 	stack.add_child(_instruction)
+	if _simulation.fog.tracks(_player):
+		_add_section(stack, "Advanced structures")
+		for kind: StringName in Catalog.BUILD_ORDER:
+			if not _build_buttons.has(kind):
+				_add_build_button(stack, kind)
+		_add_section(stack, "Faction roster")
+		for kind: StringName in Catalog.UNITS:
+			if not _train_buttons.has(kind) and Profile.available_to(kind, _simulation.economy.faction(_player)):
+				_add_train_button(stack, kind)
 	cancel_placement()
+
+
+func _add_build_button(parent: VBoxContainer, kind: StringName) -> void:
+	var button := _catalog_button(Catalog.BUILDINGS[kind])
+	button.pressed.connect(_begin_placement.bind(kind))
+	parent.add_child(button)
+	_build_buttons[kind] = button
+
+
+func _add_train_button(parent: VBoxContainer, kind: StringName) -> void:
+	var button := _catalog_button(Catalog.UNITS[kind])
+	button.pressed.connect(_train.bind(kind))
+	parent.add_child(button)
+	_train_buttons[kind] = button
 
 
 func _add_section(parent: VBoxContainer, title: String) -> void:
@@ -233,11 +260,31 @@ func _catalog_button(data: Dictionary) -> Button:
 	var button := Button.new()
 	button.text = "%s · %d" % [data.name, data.cost]
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.focus_mode = Control.FOCUS_NONE
+	button.focus_mode = Control.FOCUS_ALL if _simulation.fog.tracks(_player) else Control.FOCUS_NONE
+	var detail := "%s · %d credits · %ss" % [data.name, data.cost, data.get("build_seconds", data.get("seconds", 0))]
+	if data.has("tier"):
+		detail += "\nTier %d · %s · %s" % [data.tier, Catalog.BUILDINGS[data.producer].name, data.role]
+	var prerequisites: PackedStringArray = []
+	for needed: StringName in data.get("requires", []):
+		prerequisites.append(Catalog.BUILDINGS[needed].name)
+	if not prerequisites.is_empty():
+		detail += "\nRequires %s" % ", ".join(prerequisites)
+	button.set_meta(&"catalog_tooltip", detail)
 	return button
 
 
 func _add_structure(structure: Structure) -> void:
+	if structure.ready and _simulation.fog.tracks(_player):
+		var faction := _simulation.economy.faction(structure.player_id)
+		var model := Catalog.building_model(structure.kind)
+		var asset := load("res://assets/models/%s/buildings/%s.glb" % [faction, model]) as PackedScene
+		if asset != null:
+			var figure := asset.instantiate() as Node3D
+			figure.scale = Vector3.ONE * (float(structure.footprint.size.x) * 0.42)
+			figure.position = _footprint_center(structure.footprint, 0.0)
+			add_child(figure)
+			_structure_views[structure.id] = figure
+			return
 	var height := 0.35 if not structure.ready else 0.85
 	var view := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -271,6 +318,8 @@ func _building_material(structure: Structure) -> StandardMaterial3D:
 		&"factory": Color("#a27558"),
 	}
 	var color: Color = colors.get(structure.kind, Color("#61748a"))
+	if _simulation.fog.tracks(_player):
+		color = Factions.COLORS[_simulation.economy.faction(structure.player_id)]
 	material.albedo_color = color if structure.ready else color.darkened(0.47)
 	return material
 

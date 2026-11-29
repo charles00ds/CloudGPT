@@ -2,17 +2,19 @@ extends Control
 
 signal sector_selected(cell: Vector2i)
 
+const FogTexture := preload("res://scripts/fog/fog_texture.gd")
+const Factions := preload("res://data/factions/match_factions.gd")
 const Layout := preload("res://data/maps/dustline_basin/layout.gd")
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
 const FRAME := Rect2(9, 28, 144, 144)
-const FRIENDLY := Color("#71e6ec")
-const OPPONENT := Color("#efa66f")
 const FLUX := Color("#eed476")
 
 var simulation: Simulation
+var fog_texture: FogTexture
 var camera_cell: Vector2i
 var _last_refresh := -1
 var _ridges := Layout.ridges()
+var _known_flux: Dictionary[Vector2i, bool] = {}
 
 
 func _ready() -> void:
@@ -49,15 +51,30 @@ func _draw() -> void:
 	draw_rect(FRAME, Color("#6a5344"))
 	for ridge in _ridges:
 		draw_rect(Rect2(_point(Vector2(ridge.position)), Vector2(ridge.size) * FRAME.size / Vector2(Layout.BOUNDS.size)), Color("#252e38"))
+	if fog_texture != null:
+		draw_texture_rect(fog_texture.texture, FRAME, false)
 	if simulation != null:
 		for cell in simulation.economy.deposits:
-			if simulation.economy.deposits[cell] > 0:
+			if simulation.fog.is_visible(1, cell):
+				_known_flux[cell] = simulation.economy.deposits[cell] > 0
+			if _known_flux.get(cell, false):
 				draw_circle(_point(Vector2(cell)), 2.6, FLUX)
 		for structure in simulation.economy.structures.values():
+			if structure.player_id != 1 and not simulation.fog.area_visible(1, structure.footprint):
+				continue
 			var footprint := Rect2(Vector2(structure.footprint.position), Vector2(structure.footprint.size))
-			draw_rect(Rect2(_point(footprint.get_center()) - Vector2(2, 2), Vector2(4, 4)), FRIENDLY if structure.player_id == 1 else OPPONENT)
+			draw_rect(Rect2(_point(footprint.get_center()) - Vector2(2, 2), Vector2(4, 4)), Factions.COLORS[simulation.economy.faction(structure.player_id)])
 		for unit in simulation.units.values():
-			draw_circle(_point(Vector2(unit.cell)), 1.5, FRIENDLY if unit.player_id == 1 else OPPONENT)
+			if unit.player_id == 1 or simulation.fog.is_visible(1, unit.cell):
+				var center := _point(Vector2(unit.cell))
+				var color: Color = Factions.COLORS[simulation.economy.faction(unit.player_id)]
+				if unit.player_id == 1:
+					draw_circle(center, 1.5, color)
+				else:
+					draw_colored_polygon(PackedVector2Array([
+						center + Vector2(0, -2), center + Vector2(2, 0),
+						center + Vector2(0, 2), center + Vector2(-2, 0),
+					]), color)
 	draw_circle(_point(Vector2(camera_cell)), 5.5, Color.WHITE, false, 1.5, true)
 	draw_rect(FRAME, Color("#a69477"), false, 1.0)
 

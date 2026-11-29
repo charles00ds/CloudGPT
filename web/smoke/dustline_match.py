@@ -101,13 +101,14 @@ def main():
                     page.mouse.down()
                     page.mouse.move(850, 470, steps=8)
                     page.mouse.up()
-                # The opposing command center is centered by clicking its marker on the minimap.
+                # Center the opposing sector without relying on markers hidden by fog.
                 with expect("IRON_FRONT_DUSTLINE_CAMERA=") as jump:
                     page.mouse.click(127.5, 494)
                 camera = literal_eval(jump.value.text.partition("=")[2])
                 assert abs(camera[0] - 32) <= 2 and abs(camera[1] + 6) <= 2, camera
-                with expect("IRON_FRONT_ARENA_ORDER=Attack structure"):
-                    page.mouse.click(*project((32, -6), camera), button="right")
+                with expect("IRON_FRONT_ARENA_ORDER=Attack-move"):
+                    page.keyboard.press("A")
+                    page.mouse.click(*project((29, -6), camera))
 
             result = end.value.text.partition("=")[2]
             assert result in {"Victory", "Defeat", "Draw"}, result

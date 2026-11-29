@@ -75,3 +75,13 @@ func formation_cells(center: Vector2i, radius: int) -> Array[Vector2i]:
 				if is_walkable(cell):
 					candidates.append(cell)
 	return candidates
+
+
+func has_line_of_sight(from: Vector2i, to: Vector2i) -> bool:
+	var delta := to - from
+	var samples := maxi(absi(delta.x), absi(delta.y))
+	for index in range(1, samples):
+		var cell := Vector2i(Vector2(from).lerp(Vector2(to), float(index) / samples).round())
+		if terrain.has(cell):
+			return false
+	return true

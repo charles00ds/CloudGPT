@@ -1,6 +1,7 @@
 extends RefCounted
 ## Deterministic fixed-tick state. The arena consumes events and snapshots for presentation.
 
+const Fog := preload("res://scripts/fog/match_fog.gd")
 const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
@@ -26,6 +27,7 @@ var units: Dictionary[int, Unit] = {}
 var occupied: Dictionary[Vector2i, int] = {}
 var economy: Economy
 var combat: Combat
+var fog: Fog
 var outcome := Outcome.State.ACTIVE
 var _skirmish_player := 0
 var _skirmish_opponent := 0
@@ -42,12 +44,17 @@ func _init(area: Rect2i, blocked_cells: Array[Vector2i], session_seed: int) -> v
 	seed = session_seed
 	rng.seed = seed
 	economy = Economy.new(grid, units, occupied, _spawn_trained, TICKS_PER_SECOND)
-	combat = Combat.new(grid, units, occupied, economy, TICKS_PER_SECOND)
+	fog = Fog.new(grid)
+	combat = Combat.new(grid, units, occupied, economy, fog, TICKS_PER_SECOND)
 
 
-func enable_skirmish(player_id: int, opponent_id: int, automated: bool = true) -> void:
+func enable_skirmish(player_id: int, opponent_id: int, automated: bool = true, fog_enabled: bool = false) -> void:
 	_skirmish_player = player_id
 	_skirmish_opponent = opponent_id
+	if fog_enabled:
+		fog.track(player_id)
+		fog.track(opponent_id)
+		fog.refresh(units, economy)
 	if automated:
 		_computer = Opponent.new(opponent_id, player_id, TICKS_PER_SECOND)
 
@@ -97,7 +104,7 @@ func advance() -> void:
 	for command in due:
 		_execute(command)
 	if _computer != null:
-		for command in _computer.orders(tick, economy, grid, units):
+		for command in _computer.orders(tick, economy, grid, units, fog):
 			_execute(command)
 	var ids := units.keys()
 	ids.sort()
@@ -107,6 +114,7 @@ func advance() -> void:
 			_step(unit)
 	economy.advance(tick)
 	if _skirmish_player != 0:
+		fog.refresh(units, economy)
 		combat.advance(tick)
 		outcome = Outcome.evaluate(economy.structures, _skirmish_player, _skirmish_opponent)
 		if outcome != Outcome.State.ACTIVE:
@@ -114,9 +122,21 @@ func advance() -> void:
 			match_finished.emit(outcome)
 
 
+func placement_error(player: int, kind: StringName, cell: Vector2i) -> String:
+	if Catalog.BUILDINGS.has(kind):
+		var area := Rect2i(cell, Catalog.BUILDINGS[kind].size)
+		if grid.bounds.encloses(area) and not fog.area_fully_visible(player, area):
+			return "Scout the entire footprint before building"
+	return economy.placement_error(player, kind, cell)
+
+
 func _execute(command: Command) -> void:
 	if command.kind in [Command.Kind.HARVEST, Command.Kind.CONSTRUCT, Command.Kind.TRAIN, Command.Kind.CANCEL, Command.Kind.UNLOAD]:
-		var reason := economy.execute(command)
+		var reason := ""
+		if command.kind == Command.Kind.CONSTRUCT:
+			reason = placement_error(command.player_id, command.definition, command.target)
+		if reason.is_empty():
+			reason = economy.execute(command)
 		command_resolved.emit(command, reason.is_empty(), reason)
 		return
 	if command.player_id <= 0 or command.units.is_empty():

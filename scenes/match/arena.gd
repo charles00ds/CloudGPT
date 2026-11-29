@@ -1,6 +1,9 @@
 extends Node3D
 ## Test-arena adapter. The model owns commands, movement and state.
 
+const Factions := preload("res://data/factions/match_factions.gd")
+const Profile := preload("res://data/units/slice/combat_profile.gd")
+const FogTexture := preload("res://scripts/fog/fog_texture.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
 const Selection := preload("res://scripts/selection/match_selection.gd")
@@ -21,13 +24,14 @@ const DRAG_PIXELS: float = 7.0
 const SEED: int = 18081
 const ARENA := Rect2i(-13, -10, 26, 20)
 const CAMERA_OFFSET := Vector3(11.0, 15.0, 13.0)
-const FRIENDLY := Color("#58d7e4")
-const OPPONENT := Color("#e7a56c")
 
 @export var skirmish := false
 @export var dustline_basin := false
 
 var simulation: Simulation
+var fog_texture: FogTexture
+var terrain: DustlineTerrain
+var player_faction := Factions.MERIDIAN
 var overview: DustlineOverview
 var economy_view := EconomyView.new()
 var selection := Selection.new()
@@ -58,6 +62,9 @@ func _ready() -> void:
 	if dustline_basin:
 		blocked = Dustline.blocked_cells()
 		seed = Dustline.SEED
+		player_faction = get_tree().get_meta(&"dustline_faction", Factions.MERIDIAN)
+		if get_tree().has_meta(&"dustline_seed"):
+			seed = int(get_tree().get_meta(&"dustline_seed"))
 	simulation = Simulation.new(Dustline.BOUNDS if dustline_basin else ARENA, blocked, seed)
 	_build_stage(blocked)
 	simulation.unit_added.connect(_on_unit_added)
@@ -66,11 +73,23 @@ func _ready() -> void:
 	else:
 		_spawn_test_arena()
 	if skirmish:
-		simulation.enable_skirmish(PLAYER, OPPONENT_ID)
+		simulation.enable_skirmish(PLAYER, OPPONENT_ID, true, dustline_basin)
+		if dustline_basin:
+			fog_texture = FogTexture.new(simulation, PLAYER)
+			terrain.setup_fog(fog_texture.texture)
+			terrain.update_fog(simulation.fog, PLAYER)
+			print("IRON_FRONT_DUSTLINE_FACTION=", player_faction)
 		var feedback := CombatFeedback.new()
 		add_child(feedback)
-		simulation.combat.damage_applied.connect(feedback.show_damage)
-		simulation.combat.repaired.connect(feedback.show_repair)
+		simulation.combat.damage_applied.connect(
+			func(from: Vector2i, to: Vector2i, amount: int, health: int, destroyed: bool) -> void:
+				if simulation.fog.is_visible(PLAYER, from) and simulation.fog.is_visible(PLAYER, to):
+					feedback.show_damage(from, to, amount, health, destroyed)
+		)
+		simulation.combat.repaired.connect(func(at: Vector2i, amount: int, cost: int) -> void:
+			if simulation.fog.is_visible(PLAYER, at):
+				feedback.show_repair(at, amount, cost)
+		)
 		simulation.combat.unit_destroyed.connect(_on_unit_destroyed)
 		simulation.match_finished.connect(_show_outcome)
 		print("IRON_FRONT_SKIRMISH_READY")
@@ -81,6 +100,7 @@ func _ready() -> void:
 	economy_view.initialize(simulation, PLAYER)
 	economy_view.order_requested.connect(_issue_economy)
 	_update_camera(0.0)
+	_refresh_unit_visibility()
 	_show_selection()
 	print("IRON_FRONT_ARENA_READY seed=", seed)
 	if dustline_basin:
@@ -89,8 +109,8 @@ func _ready() -> void:
 
 func _spawn_dustline() -> void:
 	var headquarters := Rect2i(Dustline.HOME, Vector2i(2, 2))
-	simulation.economy.start_player(PLAYER, headquarters.position)
-	simulation.economy.start_player(OPPONENT_ID, Dustline.opposing_footprint(headquarters).position)
+	simulation.economy.start_player(PLAYER, headquarters.position, player_faction)
+	simulation.economy.start_player(OPPONENT_ID, Dustline.opposing_footprint(headquarters).position, Factions.opponent(player_faction))
 	var deposits := Dustline.deposits()
 	for cell in deposits:
 		simulation.economy.add_deposit(cell, deposits[cell])
@@ -106,7 +126,7 @@ func _spawn_dustline() -> void:
 func _spawn_test_arena() -> void:
 	simulation.economy.start_player(PLAYER, Vector2i(-10, 4))
 	var rival_base := Vector2i(6, -6) if skirmish else Vector2i(8, -7)
-	simulation.economy.start_player(OPPONENT_ID, rival_base)
+	simulation.economy.start_player(OPPONENT_ID, rival_base, Factions.FORGE)
 	simulation.economy.add_deposit(Vector2i(-9, -5), 4000)
 	simulation.economy.add_deposit(Vector2i(6, 4), 5500)
 	if skirmish:
@@ -135,10 +155,16 @@ func _process(delta: float) -> void:
 		simulation.advance()
 		accumulator -= Simulation.TICK_SECONDS
 	_update_camera(delta)
+	if fog_texture != null:
+		fog_texture.refresh()
+		terrain.update_fog(simulation.fog, PLAYER)
+	_refresh_unit_visibility()
 	for id in views:
 		var unit := simulation.units[id]
 		var elapsed: float = float(simulation.tick - unit.step_tick) + accumulator / Simulation.TICK_SECONDS
 		var weight := clampf(elapsed / unit.step_ticks, 0.0, 1.0)
+		if unit.player_id != PLAYER and not simulation.fog.is_visible(PLAYER, unit.previous_cell):
+			weight = 1.0
 		views[id].position = _cell_position(unit.previous_cell).lerp(_cell_position(unit.cell), weight)
 
 
@@ -316,7 +342,7 @@ func _issue_contextual(cell: Vector2i) -> void:
 
 
 func _issue_battle_target(cell: Vector2i) -> bool:
-	if not skirmish:
+	if not skirmish or not simulation.fog.is_visible(PLAYER, cell):
 		return false
 	var defender := simulation.occupied.get(cell, 0) as int
 	var unit: Unit = simulation.units.get(defender)
@@ -334,7 +360,7 @@ func _issue_battle_target(cell: Vector2i) -> bool:
 		var selected := simulation.units[id]
 		if order == Command.Kind.REPAIR and selected.kind == &"engineer":
 			actors.append(id)
-		elif order != Command.Kind.REPAIR and selected.kind in [&"rifle", &"rocket"]:
+		elif order != Command.Kind.REPAIR and Profile.UNITS.get(selected.kind, {}).has("damage"):
 			actors.append(id)
 	if actors.is_empty() and order == Command.Kind.REPAIR:
 		return false
@@ -423,7 +449,8 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 	camera.current = true
 	add_child(camera)
 	if dustline_basin:
-		add_child(DustlineTerrain.new())
+		terrain = DustlineTerrain.new()
+		add_child(terrain)
 		return
 	var floor := _box(Vector3(ARENA.size.x, 0.12, ARENA.size.y), Color("#263649"))
 	floor.position = Vector3(-0.5, -0.07, -0.5)
@@ -471,20 +498,19 @@ func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	view.position = _cell_position(cell)
 	add_child(view)
 	views[id] = view
-	var color := FRIENDLY if owner == PLAYER else OPPONENT
-	match kind:
-		&"harvester":
-			color = color.lerp(Color("#d6d483"), 0.62)
-		&"engineer":
-			color = Color("#b8e5a6")
-	var body_size := Vector3(0.78, 0.39, 0.81) if kind == &"harvester" else Vector3(0.64, 0.34, 0.68)
-	var body := _box(body_size, color)
-	body.position.y = 0.21
-	view.add_child(body)
-	var turret_size := Vector3(0.38, 0.22, 0.64) if kind == &"rocket" else Vector3(0.33, 0.16, 0.49)
-	var turret := _box(turret_size, color.lightened(0.37))
-	turret.position.y = 0.46
-	view.add_child(turret)
+	var faction := simulation.economy.faction(owner)
+	var color: Color = Factions.COLORS[faction]
+	if dustline_basin and Profile.UNITS.has(kind):
+		var model: String = Profile.UNITS[kind].model
+		var asset := load("res://assets/models/%s/units/%s.glb" % [faction, model]) as PackedScene
+		if asset != null:
+			var figure := asset.instantiate() as Node3D
+			figure.scale = Vector3.ONE * 0.43
+			view.add_child(figure)
+	else:
+		_add_training_model(view, kind, color)
+	view.visible = owner == PLAYER or simulation.fog.is_visible(PLAYER, cell)
+
 	var ring := MeshInstance3D.new()
 	var ring_mesh := TorusMesh.new()
 	ring_mesh.inner_radius = 0.39
@@ -497,6 +523,27 @@ func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	ring.visible = false
 	view.add_child(ring)
 	rings[id] = ring
+
+
+func _add_training_model(view: Node3D, kind: StringName, color: Color) -> void:
+	if kind == &"harvester":
+		color = color.lerp(Color("#d6d483"), 0.62)
+	elif kind == &"engineer":
+		color = Color("#b8e5a6")
+	var body_size := Vector3(0.78, 0.39, 0.81) if kind == &"harvester" else Vector3(0.64, 0.34, 0.68)
+	var body := _box(body_size, color)
+	body.position.y = 0.21
+	view.add_child(body)
+	var turret_size := Vector3(0.38, 0.22, 0.64) if kind == &"rocket" else Vector3(0.33, 0.16, 0.49)
+	var turret := _box(turret_size, color.lightened(0.37))
+	turret.position.y = 0.46
+	view.add_child(turret)
+
+
+func _refresh_unit_visibility() -> void:
+	for id in views:
+		var unit := simulation.units[id]
+		views[id].visible = unit.player_id == PLAYER or simulation.fog.is_visible(PLAYER, unit.cell)
 
 
 func _box(dimensions: Vector3, color: Color) -> MeshInstance3D:
@@ -538,7 +585,7 @@ func _build_overlay() -> void:
 	var title := Label.new()
 	title.text = "IRON FRONT  /  SKIRMISH" if skirmish else "IRON FRONT  /  FIELD MANEUVERS"
 	if dustline_basin:
-		title.text = "IRON FRONT  /  DUSTLINE BASIN"
+		title.text = "IRON FRONT  /  DUSTLINE BASIN  /  %s" % Factions.NAMES[player_faction]
 	title.add_theme_font_size_override("font_size", 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
@@ -567,6 +614,7 @@ func _build_overlay() -> void:
 		help.text = "Right-click move, attack, harvest or repair · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Click minimap to jump · Home returns to base"
 		overview = DustlineOverview.new()
 		overview.simulation = simulation
+		overview.fog_texture = fog_texture
 		canvas.add_child(overview)
 		overview.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
 		overview.offset_left = 10.0

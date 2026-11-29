@@ -18,6 +18,8 @@ const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 var configuration := {"faction": "Meridian Coalition", "map": "Dustline Basin",
 	"difficulty": "Normal", "seed": null}
 var preferences := {"ui_scale": 100, "reduced_motion": false}
+var available_maps: PackedStringArray = MAPS
+var available_difficulties: PackedStringArray = DIFFICULTIES
 var match_ready := false
 var tutorial_ready := false
 var current_screen := "Operations"
@@ -194,8 +196,8 @@ func _build_setup() -> void:
 	var fields := Kit.column(14)
 	content.add_child(fields)
 	_add_choice(fields, "Faction", "faction", FACTIONS)
-	_add_choice(fields, "Battlefield", "map", MAPS)
-	_add_choice(fields, "Difficulty", "difficulty", DIFFICULTIES)
+	_add_choice(fields, "Battlefield", "map", available_maps)
+	_add_choice(fields, "Difficulty", "difficulty", available_difficulties)
 	var seed_row := Kit.row()
 	seed_row.add_child(Kit.label("Optional seed"))
 	var seed := LineEdit.new()
