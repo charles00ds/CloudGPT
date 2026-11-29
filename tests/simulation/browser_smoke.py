@@ -39,7 +39,9 @@ def main():
         with expect("IRON_FRONT_FOUNDATION_READY", 60_000):
             assert page.goto(args.url).ok
         with expect("IRON_FRONT_ARENA_READY"):
-            page.mouse.click(1065, 608)
+            # The scanner starts focused; the arena is the next keyboard action.
+            page.locator("canvas").press("Tab")
+            page.keyboard.press("Enter")
         with expect("IRON_FRONT_ARENA_SELECTED=1"):
             page.mouse.click(386, 264)
         with expect("IRON_FRONT_ARENA_SELECTED=2"):
