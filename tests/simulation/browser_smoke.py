@@ -68,8 +68,9 @@ def main():
             deadline -= 100
         assert len(arrivals) == 4 and len(set(arrivals)) == 4, arrivals
 
+        with expect("IRON_FRONT_ARENA_ATTACK_ARMED"):
+            page.keyboard.press("KeyA", delay=75)
         with expect("IRON_FRONT_ARENA_ORDER=Attack-move units=4"):
-            page.keyboard.press("a")
             page.mouse.click(460, 410)
         with expect("IRON_FRONT_ARENA_ORDER=Stop units=4"):
             page.keyboard.press("s")

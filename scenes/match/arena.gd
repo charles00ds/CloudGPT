@@ -437,5 +437,5 @@ func _build_overlay() -> void:
 	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE)
 	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var help := Label.new()
-	help.text = "Click / drag select · Right-click move · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
+	help.text = "Click / drag select · Right-click move or harvest Flux · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
 	footer.add_child(help)

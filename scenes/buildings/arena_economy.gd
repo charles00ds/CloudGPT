@@ -202,14 +202,20 @@ func _build_sidebar() -> void:
 		button.pressed.connect(_train.bind(kind))
 		stack.add_child(button)
 		_train_buttons[kind] = button
-	_add_section(stack, "Orders")
-	_jobs.custom_minimum_size.y = 65
-	_jobs.focus_mode = Control.FOCUS_NONE
-	stack.add_child(_jobs)
+	var order_header := HBoxContainer.new()
+	var order_title := Label.new()
+	order_title.text = "Orders"
+	order_title.modulate = Color("#a4dbe7")
+	order_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	order_header.add_child(order_title)
 	_cancel_button.text = "Cancel order"
 	_cancel_button.focus_mode = Control.FOCUS_NONE
 	_cancel_button.pressed.connect(_cancel_selection)
-	stack.add_child(_cancel_button)
+	order_header.add_child(_cancel_button)
+	stack.add_child(order_header)
+	_jobs.custom_minimum_size.y = 65
+	_jobs.focus_mode = Control.FOCUS_NONE
+	stack.add_child(_jobs)
 	_instruction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_instruction.add_theme_font_size_override("font_size", 13)
 	stack.add_child(_instruction)
