@@ -4,6 +4,8 @@ extends RefCounted
 const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
+const Economy := preload("res://scripts/economy/match_economy.gd")
+const Catalog := preload("res://data/buildings/match_catalog.gd")
 
 const TICKS_PER_SECOND: int = 20
 const TICK_SECONDS: float = 1.0 / TICKS_PER_SECOND
@@ -11,29 +13,43 @@ const STEP_TICKS: int = 4
 const MAX_FORMATION_RADIUS: int = 8
 
 signal command_resolved(command: Command, accepted: bool, reason: String)
+signal unit_added(unit: Unit)
 signal unit_stepped(unit_id: int, previous_cell: Vector2i, cell: Vector2i, tick: int)
 
 var grid: Grid
 var units: Dictionary[int, Unit] = {}
 var occupied: Dictionary[Vector2i, int] = {}
+var economy: Economy
 var tick: int = 0
 var seed: int
 var rng := RandomNumberGenerator.new()
 var _pending: Array[Command] = []
+var _next_unit: int = 1
 
 
 func _init(area: Rect2i, blocked_cells: Array[Vector2i], session_seed: int) -> void:
 	grid = Grid.new(area, blocked_cells)
 	seed = session_seed
 	rng.seed = seed
+	economy = Economy.new(grid, units, occupied, _spawn_trained, TICKS_PER_SECOND)
 
 
-func add_unit(id: int, player: int, cell: Vector2i) -> bool:
+func add_unit(id: int, player: int, cell: Vector2i, kind: StringName = &"") -> bool:
 	if id <= 0 or player <= 0 or units.has(id) or not grid.is_walkable(cell) or occupied.has(cell):
 		return false
-	units[id] = Unit.new(id, player, cell)
+	var move_ticks := STEP_TICKS
+	if Catalog.UNITS.has(kind):
+		move_ticks = roundi(TICKS_PER_SECOND / float(Catalog.UNITS[kind].speed))
+	var unit := Unit.new(id, player, cell, kind, move_ticks)
+	units[id] = unit
 	occupied[cell] = id
+	_next_unit = maxi(id + 1, _next_unit)
+	unit_added.emit(unit)
 	return true
+
+
+func _spawn_trained(player: int, cell: Vector2i, kind: StringName) -> bool:
+	return add_unit(_next_unit, player, cell, kind)
 
 
 func enqueue(command: Command) -> void:
@@ -59,9 +75,14 @@ func advance() -> void:
 	ids.sort()
 	for id in ids:
 		_step(units[id])
+	economy.advance(tick)
 
 
 func _execute(command: Command) -> void:
+	if command.kind in [Command.Kind.HARVEST, Command.Kind.CONSTRUCT, Command.Kind.TRAIN, Command.Kind.CANCEL, Command.Kind.UNLOAD]:
+		var reason := economy.execute(command)
+		command_resolved.emit(command, reason.is_empty(), reason)
+		return
 	if command.player_id <= 0 or command.units.is_empty():
 		command_resolved.emit(command, false, "Select a friendly unit")
 		return
@@ -86,6 +107,8 @@ func _execute(command: Command) -> void:
 		_:
 			command_resolved.emit(command, false, "Unknown order")
 			return
+	for id in command.units:
+		economy.interrupt_harvest(id)
 	command_resolved.emit(command, true, "")
 
 
@@ -143,7 +166,7 @@ func _step(unit: Unit) -> void:
 	if unit.path.is_empty() or tick < unit.ready_tick:
 		return
 	var next := unit.path.front() as Vector2i
-	if occupied.has(next):
+	if occupied.has(next) or not grid.is_walkable(next):
 		unit.blocked_ticks += 1
 		if unit.blocked_ticks >= STEP_TICKS:
 			_try_detour(unit)
@@ -154,13 +177,17 @@ func _step(unit: Unit) -> void:
 	unit.cell = next
 	unit.path.pop_front()
 	unit.step_tick = tick
-	unit.ready_tick = tick + STEP_TICKS
+	unit.ready_tick = tick + unit.step_ticks
 	unit.blocked_ticks = 0
 	unit_stepped.emit(unit.id, unit.previous_cell, unit.cell, tick)
 
 
 func _try_detour(unit: Unit) -> void:
 	unit.blocked_ticks = 0
+	if not grid.is_walkable(unit.goal):
+		unit.path.clear()
+		unit.goal = unit.cell
+		return
 	var alternate := grid.route(unit.cell, unit.goal, occupied)
 	if alternate.size() > 1 and not occupied.has(alternate[1]):
 		alternate.pop_front()

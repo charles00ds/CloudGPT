@@ -5,6 +5,9 @@ const Command := preload("res://scripts/commands/match_command.gd")
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
 const Selection := preload("res://scripts/selection/match_selection.gd")
 const SelectionOverlay := preload("res://scripts/selection/selection_overlay.gd")
+const Unit := preload("res://scripts/simulation/match_unit.gd")
+const Structure := preload("res://scripts/construction/match_structure.gd")
+const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
 
 const PLAYER: int = 1
 const CAMERA_SPEED: float = 11.0
@@ -16,6 +19,7 @@ const FRIENDLY := Color("#58d7e4")
 const OPPONENT := Color("#e7a56c")
 
 var simulation: Simulation
+var economy_view := EconomyView.new()
 var selection := Selection.new()
 var camera := Camera3D.new()
 var camera_target := Vector3.ZERO
@@ -42,6 +46,11 @@ func _ready() -> void:
 	]
 	simulation = Simulation.new(ARENA, blocked, SEED)
 	_build_stage(blocked)
+	simulation.economy.start_player(PLAYER, Vector2i(-10, 4))
+	simulation.economy.start_player(2, Vector2i(8, -7))
+	simulation.economy.add_deposit(Vector2i(-9, -5), 4000)
+	simulation.economy.add_deposit(Vector2i(6, 4), 5500)
+	simulation.unit_added.connect(_on_unit_added)
 	var starts: Array[Vector2i] = [
 		Vector2i(-6, 2), Vector2i(-5, 2), Vector2i(-6, 3), Vector2i(-5, 3),
 		Vector2i(6, -3), Vector2i(7, -4),
@@ -50,10 +59,13 @@ func _ready() -> void:
 		var player := PLAYER if index < 4 else 2
 		var id := index + 1
 		simulation.add_unit(id, player, starts[index])
-		_build_unit(id, player, starts[index])
+	simulation.add_unit(7, PLAYER, Vector2i(-9, -3), &"harvester")
 	simulation.command_resolved.connect(_show_result)
 	simulation.unit_stepped.connect(_on_unit_step)
 	_build_overlay()
+	add_child(economy_view)
+	economy_view.initialize(simulation, PLAYER)
+	economy_view.order_requested.connect(_issue_economy)
 	_update_camera(0.0)
 	_show_selection()
 	print("IRON_FRONT_ARENA_READY seed=", SEED)
@@ -70,7 +82,7 @@ func _process(delta: float) -> void:
 	for id in views:
 		var unit := simulation.units[id]
 		var elapsed: float = float(simulation.tick - unit.step_tick) + accumulator / Simulation.TICK_SECONDS
-		var weight := clampf(elapsed / Simulation.STEP_TICKS, 0.0, 1.0)
+		var weight := clampf(elapsed / unit.step_ticks, 0.0, 1.0)
 		views[id].position = _cell_position(unit.previous_cell).lerp(_cell_position(unit.cell), weight)
 
 
@@ -96,11 +108,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and pointer_down:
+	if event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
-		overlay.selection_rect = Rect2(start_pointer, motion.position - start_pointer).abs()
-		overlay.is_dragging = start_pointer.distance_to(motion.position) >= DRAG_PIXELS
-		overlay.queue_redraw()
+		if economy_view.is_placing():
+			economy_view.update_hover(_screen_cell(motion.position))
+		elif pointer_down:
+			overlay.selection_rect = Rect2(start_pointer, motion.position - start_pointer).abs()
+			overlay.is_dragging = start_pointer.distance_to(motion.position) >= DRAG_PIXELS
+			overlay.queue_redraw()
 	elif event is InputEventMouseButton:
 		_mouse_button(event as InputEventMouseButton)
 	elif event is InputEventKey:
@@ -116,7 +131,10 @@ func _mouse_button(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_RIGHT:
 			if event.pressed:
 				attack_target_pending = false
-				_issue(Command.Kind.MOVE, _screen_cell(event.position))
+				if economy_view.is_placing():
+					economy_view.cancel_placement()
+				else:
+					_issue_contextual(_screen_cell(event.position))
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
 				var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
@@ -126,16 +144,18 @@ func _mouse_button(event: InputEventMouseButton) -> void:
 	get_viewport().set_input_as_handled()
 
 
-
 func _finish_pointer(event: InputEventMouseButton) -> void:
 	pointer_down = false
 	overlay.is_dragging = false
 	overlay.queue_redraw()
-	if attack_target_pending:
+	if economy_view.is_placing():
+		economy_view.submit_placement(_screen_cell(event.position))
+	elif attack_target_pending:
 		_issue(Command.Kind.ATTACK_MOVE, _screen_cell(event.position))
 		attack_target_pending = false
 	else:
 		_select_at(event.position, event.shift_pressed)
+
 
 func _key(event: InputEventKey) -> void:
 	var key := event.physical_keycode
@@ -164,12 +184,15 @@ func _key(event: InputEventKey) -> void:
 		return
 	if event.ctrl_pressed or event.shift_pressed:
 		return
-	if key == KEY_ESCAPE and attack_target_pending:
+	if key == KEY_ESCAPE and economy_view.is_placing():
+		economy_view.cancel_placement()
+	elif key == KEY_ESCAPE and attack_target_pending:
 		attack_target_pending = false
 		_show_selection()
 	elif key == KEY_A and not selection.selected.is_empty():
 		attack_target_pending = true
 		status.text = "Attack-move: click a destination"
+		print("IRON_FRONT_ARENA_ATTACK_ARMED")
 	elif key == KEY_S and not selection.selected.is_empty():
 		_issue(Command.Kind.STOP)
 	elif key == KEY_H and not selection.selected.is_empty():
@@ -212,14 +235,39 @@ func _issue(kind: Command.Kind, target: Vector2i = Vector2i.ZERO) -> void:
 	simulation.enqueue(Command.new(PLAYER, selection.selected, kind, target, simulation.tick + 1))
 
 
+func _issue_contextual(cell: Vector2i) -> void:
+	var economy := simulation.economy
+	var structure_id := economy.structure_at(cell)
+	var structure: Structure = economy.structures.get(structure_id)
+	var harvest: bool = economy.deposits.get(cell, 0) > 0
+	var unload: bool = structure != null and structure.kind == &"refinery" and structure.player_id == PLAYER
+	if not harvest and not unload:
+		_issue(Command.Kind.MOVE, cell)
+		return
+	var harvesters: Array[int] = []
+	for id in selection.selected:
+		var unit := simulation.units[id]
+		if unit.kind == &"harvester" and (not unload or unit.flux_cargo > 0):
+			harvesters.append(id)
+	var order := Command.Kind.HARVEST if harvest else Command.Kind.UNLOAD
+	simulation.enqueue(Command.new(PLAYER, harvesters, order, cell, simulation.tick + 1, &"", structure_id))
+
+
+func _issue_economy(kind: Command.Kind, item: StringName, entity_id: int, cell: Vector2i) -> void:
+	simulation.enqueue(Command.new(PLAYER, [], kind, cell, simulation.tick + 1, item, entity_id))
+
+
 func _show_result(command: Command, accepted: bool, reason: String) -> void:
 	if not accepted:
 		status.text = reason
+		print("IRON_FRONT_ARENA_ORDER_REJECTED=", reason)
 		return
 	for id in command.units:
 		reported_arrival.erase(id)
-	var names := ["Move", "Attack-move", "Stop", "Hold"]
-	status.text = "%s · %d selected" % [names[command.kind], selection.selected.size()]
+	var names := ["Move", "Attack-move", "Stop", "Hold", "Harvest", "Build queued", "Training queued", "Order cancelled", "Unload"]
+	status.text = names[command.kind]
+	if command.kind <= Command.Kind.HARVEST:
+		status.text += " · %d selected" % selection.selected.size()
 	print("IRON_FRONT_ARENA_ORDER=", names[command.kind], " units=", command.units.size())
 
 
@@ -300,13 +348,22 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 	add_child(grid_view)
 
 
-func _build_unit(id: int, owner: int, cell: Vector2i) -> void:
+func _on_unit_added(unit: Unit) -> void:
+	_build_unit(unit.id, unit.player_id, unit.cell, unit.kind)
+	if not unit.kind.is_empty():
+		print("IRON_FRONT_UNIT_ADDED=", unit.kind)
+
+
+func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	var view := Node3D.new()
 	view.position = _cell_position(cell)
 	add_child(view)
 	views[id] = view
 	var color := FRIENDLY if owner == PLAYER else OPPONENT
-	var body := _box(Vector3(0.64, 0.34, 0.68), color)
+	if kind == &"harvester":
+		color = Color("#d6d483")
+	var body_size := Vector3(0.78, 0.39, 0.81) if kind == &"harvester" else Vector3(0.64, 0.34, 0.68)
+	var body := _box(body_size, color)
 	body.position.y = 0.21
 	view.add_child(body)
 	var turret := _box(Vector3(0.33, 0.16, 0.49), color.lightened(0.37))
