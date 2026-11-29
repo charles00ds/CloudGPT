@@ -40,6 +40,7 @@ def verify_production(browser, url, self_signed):
             page.locator("canvas").press("Tab")
             page.keyboard.press("Tab")
             page.keyboard.press("Enter")
+        battlefield_ready = perf_counter() - before
         # A headless browser often does not set hidden on tab switching. Drive the
         # real browser event listener deterministically, without editing game state.
         for hidden in (True, False):
@@ -64,7 +65,8 @@ def verify_production(browser, url, self_signed):
         with page.expect_console_message(lambda e: "IRON_FRONT_FOUNDATION_READY" in e.text, timeout=90_000):
             page.get_by_role("button", name="Reload game").click()
         page.locator("#loading").wait_for(state="hidden")
-        print(f"First playable at 25 Mbps: {first_playable:.2f} s. Resources: {resources}")
+        print(f"First playable at 25 Mbps: {first_playable:.2f} s; Dustline ready: {battlefield_ready:.2f} s.")
+        print(f"Resources: {resources}")
         print(f"Visibility listener and {mode} recovery/reload passed.")
 
     with browser.new_context(**options) as context:

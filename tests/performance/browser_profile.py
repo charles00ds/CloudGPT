@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 from statistics import median
 from time import perf_counter
 
@@ -27,7 +28,27 @@ def percentile(values, fraction):
     return sorted(values)[min(len(values) - 1, round((len(values) - 1) * fraction))]
 
 
-def metrics(page, arguments):
+def browser_memory_snapshot(browser):
+    session = browser.new_browser_cdp_session()
+    processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
+    result = {}
+    for process in processes:
+        pid, role = process["id"], process["type"]
+        if role not in {"browser", "renderer", "GPU"}:
+            continue
+        try:
+            memory = Path(f"/proc/{pid}/smaps_rollup").read_text()
+            pss = next(int(line.split()[1]) for line in memory.splitlines() if line.startswith("Pss:"))
+        except (OSError, StopIteration):
+            result[role] = None
+            continue
+        if role not in result or result[role] is not None:
+            result[role] = result.get(role, 0) + pss * 1024
+    session.detach()
+    return result
+
+
+def metrics(browser, page, arguments):
     session = page.context.new_cdp_session(page)
     session.send("Network.enable")
     session.send("Network.setCacheDisabled", {"cacheDisabled": True})
@@ -69,7 +90,7 @@ def metrics(page, arguments):
         decoded_bytes: entry.decodedBodySize
     })).filter(entry => entry.encoded_bytes > 0)""")
     session.send("Performance.enable")
-    browser = {item["name"]: item["value"] for item in session.send("Performance.getMetrics")["metrics"]}
+    runtime_metrics = {item["name"]: item["value"] for item in session.send("Performance.getMetrics")["metrics"]}
     return {
         "ready_seconds": round(load_seconds, 3),
         "frame_count": len(frames), "wall_sample_seconds": round(duration, 3),
@@ -81,8 +102,10 @@ def metrics(page, arguments):
         "game_tick_sample_last": entity_samples[-1]["tick"],
         "peak_draw_calls": max(sample["draw_calls"] for sample in entity_samples),
         "peak_primitives": max(sample["primitives"] for sample in entity_samples),
+        "median_godot_process_ms": round(median(sample["process_ms"] for sample in entity_samples), 2),
+        "browser_role_pss_bytes": browser_memory_snapshot(browser),
         "peak_godot_static_bytes": max(sample["static_memory_bytes"] for sample in entity_samples),
-        "js_heap_used_bytes": int(browser["JSHeapUsedSize"]),
+        "js_heap_used_bytes": int(runtime_metrics["JSHeapUsedSize"]),
         "resources": resources,
     }
 
@@ -101,7 +124,7 @@ def main():
         )
         page = browser.new_page(viewport={"width": 1280, "height": 720}, ignore_https_errors=True)
         page.set_default_timeout(30_000)
-        result = metrics(page, args)
+        result = metrics(browser, page, args)
         print(json.dumps({"browser": browser.version, **result}, indent=2))
         browser.close()
 

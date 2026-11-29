@@ -147,12 +147,12 @@ func _ready() -> void:
 	simulation.unit_stepped.connect(_on_unit_step)
 	settings = Preferences.current(get_tree())
 	Graphics.apply(get_viewport(), settings)
-	_watch_browser_visibility()
 	_build_overlay()
 	if training:
 		_install_training()
 	if battlefield != null:
 		Audio.current(get_tree()).set_battlefield(battlefield_id)
+	_watch_browser_visibility()
 	add_child(economy_view)
 	economy_view.initialize(simulation, PLAYER, match_hud == null)
 	economy_view.order_requested.connect(_issue_economy)

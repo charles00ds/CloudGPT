@@ -12,6 +12,7 @@ func _initialize() -> void:
 	DirAccess.remove_absolute(_path)
 	_test_round_trip()
 	_test_legacy_and_invalid_documents()
+	_test_graphics_presets()
 	_test_shortcuts()
 	_test_unavailable_storage()
 	DirAccess.remove_absolute(_path)
@@ -26,11 +27,15 @@ func _test_round_trip() -> void:
 	settings.ui_scale = 115
 	settings.reduced_motion = true
 	settings.edge_scroll = false
+	settings.apply_quality_preset(2)
+	settings.render_scale = 75
+	settings.shadows = false
 	_check(settings.set_shortcut(Shortcuts.HOLD_POSITION, [Shortcuts.chord(KEY_J)]).is_empty(), "Remap Hold position")
 	_check(settings.save_settings() == OK, "Save settings")
 	var loaded := _settings()
 	_check(loaded.load_settings() == Settings.LoadResult.LOADED, "Load saved file")
 	_check(loaded.ui_scale == 115 and loaded.reduced_motion and not loaded.edge_scroll, "Preferences survive a round-trip")
+	_check(loaded.quality == 2 and loaded.render_scale == 75 and not loaded.shadows, "Manual graphics overrides survive reload")
 	_check(loaded.shortcut_bindings(Shortcuts.HOLD_POSITION) == [Shortcuts.chord(KEY_J)], "Remap survives a round-trip")
 	loaded.restore_defaults()
 	_check(loaded.ui_scale == 100 and not loaded.reduced_motion and loaded.edge_scroll, "Restore preference defaults")
@@ -71,6 +76,17 @@ func _test_legacy_and_invalid_documents() -> void:
 	_check(settings.shortcut_bindings(Shortcuts.CENTER_BASE) == [Shortcuts.chord(KEY_HOME)], "Discard persisted browser shortcuts")
 	_check(settings.shortcut_bindings(Shortcuts.PAN_RIGHT) == [Shortcuts.chord(KEY_U)], "Keep independent valid changes")
 	_check(settings.shortcut_bindings(Shortcuts.ATTACK_MOVE) == [Shortcuts.chord(KEY_A)], "Discard fractional key codes")
+
+
+func _test_graphics_presets() -> void:
+	var settings := _settings()
+	_check(settings.quality == 1 and settings.render_scale == 85 and not settings.shadows, "Default quality is Medium without shadows")
+	settings.apply_quality_preset(0)
+	_check(settings.render_scale == 67 and not settings.shadows, "Low reduces the 3D target")
+	settings.apply_quality_preset(2)
+	_check(settings.render_scale == 100 and settings.shadows, "High restores resolution and enables shadows")
+	settings.apply_quality_preset(-1)
+	_check(settings.quality == 2, "Invalid preset is ignored")
 
 
 func _test_shortcuts() -> void:
