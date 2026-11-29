@@ -10,6 +10,7 @@ var failures := 0
 
 func _initialize() -> void:
 	_test_difficulty_and_visibility()
+	_test_expansion_defense()
 	_test_harvesting_recovery()
 	_test_rebuild_and_replace()
 	if failures == 0:
@@ -45,11 +46,26 @@ func _test_difficulty_and_visibility() -> void:
 		for i in range(11):
 			fresh.add_unit(i + 1, 2, Vector2i(-10, i - 7), &"rifle")
 		fresh.fog.refresh(fresh.units, fresh.economy)
-		var opponent := Opponent.new(2, 1, Simulation.TICKS_PER_SECOND, level)
+		var opponent := Opponent.new(2, 1, Simulation.TICKS_PER_SECOND, level, 8191)
 		for order in opponent.orders(720, fresh.economy, fresh.grid, fresh.units, fresh.fog):
 			if order.kind == Command.Kind.ATTACK_MOVE:
 				formations.append(order.units.size())
+				_check(order.target.distance_squared_to(Vector2i(11, -2)) <= 16,
+					"The first scout wave searches the opposing start, independent of the seed.")
 	_check(formations == [3, 6, 10], "Each difficulty forms a distinct coordinated scouting or assault wave.")
+
+
+func _test_expansion_defense() -> void:
+	var game := _game(Opponent.Difficulty.HARD, false)
+	game.economy.add_ready_structure(2, &"refinery", Vector2i(6, -10))
+	game.add_unit(1, 2, Vector2i(-10, 4), &"rocket")
+	game.add_unit(2, 1, Vector2i(9, -10), &"rifle")
+	game.fog.refresh(game.units, game.economy)
+	var opponent := Opponent.new(2, 1, Simulation.TICKS_PER_SECOND, Opponent.Difficulty.HARD)
+	var decisions := opponent.orders(10, game.economy, game.grid, game.units, game.fog)
+	_check(decisions.any(func(order: Command) -> bool:
+		return order.kind == Command.Kind.ATTACK_UNIT and order.entity_id == 2),
+		"AI defends a visible attack against its remote refinery.")
 
 
 func _test_harvesting_recovery() -> void:

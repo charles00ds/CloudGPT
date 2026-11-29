@@ -1,6 +1,6 @@
 # Skirmish maps and opponents
 
-From the command console, select a faction, Dustline Basin or Frozen Relay, and an opponent difficulty. Enter a seed to reproduce the AI's scouting sector order, or leave it blank for a new seed. Rematches retain the setup.
+From the command console, select a faction, Dustline Basin or Frozen Relay, and an opponent difficulty. Enter a seed to reproduce the AI's follow-up scouting sector order, or leave it blank for a new seed. Rematches retain the setup.
 
 | Difficulty | Decision interval | First advance | Advance group limit |
 | --- | ---: | ---: | ---: |

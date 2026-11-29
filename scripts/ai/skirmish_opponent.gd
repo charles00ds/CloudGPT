@@ -72,7 +72,7 @@ func orders(tick: int, economy: Economy, grid: Grid, units: Dictionary[int, Unit
 	var home := _home(economy)
 	if home == null:
 		return result
-	var threat := _base_threat(home, visible_enemy)
+	var threat := _base_threat(economy, visible_enemy)
 	var armor := 0
 	for enemy in visible_enemy:
 		if Profile.UNITS.get(enemy.kind, {}).get("armor") == Profile.Armor.HEAVY:
@@ -245,14 +245,17 @@ func _train(tick: int, economy: Economy, kind: StringName, credits: int, result:
 	return credits
 
 
-func _base_threat(home: Structure, visible_enemy: Array[Unit]) -> Unit:
+func _base_threat(economy: Economy, visible_enemy: Array[Unit]) -> Unit:
 	var threat: Unit
 	var nearest := 256
-	for unit in visible_enemy:
-		var distance := unit.cell.distance_squared_to(home.footprint.get_center())
-		if distance < nearest:
-			threat = unit
-			nearest = distance
+	for building in economy.structures.values():
+		if building.player_id != player_id or not building.ready:
+			continue
+		for unit in visible_enemy:
+			var distance := unit.cell.distance_squared_to(building.footprint.get_center())
+			if distance < nearest:
+				threat = unit
+				nearest = distance
 	return threat
 
 
@@ -282,7 +285,9 @@ func _command_army(tick: int, economy: Economy, grid: Grid, fog: Fog, home: Stru
 		grid.bounds.get_center(), grid.bounds.get_center() + Vector2i(0, offset),
 		grid.bounds.get_center() - Vector2i(0, offset),
 	]
-	var rally := sectors[posmod(_seed + _scout_sector, sectors.size())].clamp(grid.bounds.position, grid.bounds.end - Vector2i.ONE)
+	var cycle := _scout_sector % sectors.size()
+	var sector := 0 if cycle == 0 else 1 + posmod(_seed + cycle - 1, sectors.size() - 1)
+	var rally := sectors[sector].clamp(grid.bounds.position, grid.bounds.end - Vector2i.ONE)
 	var idle: Array[Unit] = []
 	for member in army:
 		if member.path.is_empty():
