@@ -1,0 +1,143 @@
+class_name IronFrontSettings
+extends RefCounted
+## Owns settings in memory even when the browser cannot persist them.
+
+const Shortcuts = preload("res://scripts/save/settings/shortcut_catalog.gd")
+const Storage = preload("res://scripts/save/settings/settings_storage.gd")
+
+const SCHEMA_VERSION := 1
+const UI_SCALES := [85, 100, 115]
+
+enum LoadResult { LOADED, DEFAULTS_MISSING, DEFAULTS_INVALID, DEFAULTS_UNAVAILABLE, DEFAULTS_NEWER }
+
+var ui_scale: int = 100
+var reduced_motion: bool = false
+var edge_scroll: bool = true
+
+var _storage: Storage
+var _web: bool
+var _bindings: Dictionary
+var _newer_schema := false
+
+
+func _init(storage: Storage = null, web := OS.has_feature("web")) -> void:
+	_storage = storage if storage != null else Storage.new()
+	_web = web
+	restore_defaults()
+
+
+func load_settings() -> LoadResult:
+	restore_defaults()
+	_newer_schema = false
+	var response := _storage.read_document()
+	match response["status"]:
+		Storage.Result.MISSING:
+			return LoadResult.DEFAULTS_MISSING
+		Storage.Result.UNAVAILABLE:
+			return LoadResult.DEFAULTS_UNAVAILABLE
+		Storage.Result.INVALID:
+			return LoadResult.DEFAULTS_INVALID
+	var document: Dictionary = response["document"]
+	var version: Variant = document.get("version", 0)
+	if not (version is float or version is int) or version < 0 or version != floorf(float(version)):
+		return LoadResult.DEFAULTS_INVALID
+	if version > SCHEMA_VERSION:
+		_newer_schema = true
+		return LoadResult.DEFAULTS_NEWER
+	if version == 0:
+		_apply_preferences(document)
+		return LoadResult.LOADED
+	var preferences: Variant = document.get("preferences", {})
+	if preferences is Dictionary:
+		_apply_preferences(preferences)
+	var bindings: Variant = document.get("shortcuts", {})
+	if bindings is Dictionary:
+		_load_bindings(bindings)
+	return LoadResult.LOADED
+
+
+func save_settings() -> Error:
+	if _newer_schema:
+		return ERR_UNAVAILABLE
+	if ui_scale not in UI_SCALES:
+		return ERR_INVALID_PARAMETER
+	return _storage.write_document({
+		"version": SCHEMA_VERSION,
+		"preferences": {
+			"ui_scale": ui_scale, "reduced_motion": reduced_motion, "edge_scroll": edge_scroll,
+		},
+		"shortcuts": _bindings,
+	})
+
+
+func restore_defaults() -> void:
+	ui_scale = 100
+	reduced_motion = false
+	edge_scroll = true
+	_bindings = Shortcuts.defaults(_web)
+
+
+func shortcut_actions() -> Array[StringName]:
+	var actions: Array[StringName] = []
+	actions.assign(_bindings.keys())
+	return actions
+
+
+func shortcut_bindings(action: StringName) -> Array:
+	return _bindings.get(action, []).duplicate(true)
+
+
+func set_shortcut(action: StringName, bindings: Array) -> String:
+	var problem := Shortcuts.validate(action, bindings, _bindings, _web)
+	if not problem.is_empty():
+		return problem
+	_bindings[action] = _normalized_bindings(bindings)
+	return ""
+
+
+func matches_shortcut(action: StringName, event: InputEventKey, context: Shortcuts.Context) -> bool:
+	return Shortcuts.matches(action, Shortcuts.from_event(event), _bindings, context)
+
+
+func _apply_preferences(preferences: Dictionary) -> void:
+	var scale: Variant = preferences.get("ui_scale")
+	if (scale is int or scale is float) and scale == floorf(float(scale)) and int(scale) in UI_SCALES:
+		ui_scale = int(scale)
+	var motion: Variant = preferences.get("reduced_motion")
+	if motion is bool:
+		reduced_motion = motion
+	var scroll: Variant = preferences.get("edge_scroll")
+	if scroll is bool:
+		edge_scroll = scroll
+
+
+func _load_bindings(saved: Dictionary) -> void:
+	# Validate the full map first so a swap of otherwise valid shortcuts can round-trip.
+	var candidate := _bindings.duplicate(true)
+	for action: StringName in _bindings:
+		var raw: Variant = saved.get(String(action))
+		if raw is Array and not raw.is_empty():
+			var normalized := _normalized_bindings(raw)
+			if normalized.size() == raw.size():
+				candidate[action] = normalized
+	# Invalid actions fall back together. Repeat because a restored default can
+	# conflict with a custom shortcut that relied on the invalid action moving.
+	while true:
+		var invalid: Array[StringName] = []
+		for action: StringName in _bindings:
+			if candidate[action] != _bindings[action] and not Shortcuts.validate(action, candidate[action], candidate, _web).is_empty():
+				invalid.append(action)
+		if invalid.is_empty():
+			break
+		for action: StringName in invalid:
+			candidate[action] = _bindings[action]
+	_bindings = candidate
+
+
+func _normalized_bindings(bindings: Array) -> Array[Dictionary]:
+	var normalized: Array[Dictionary] = []
+	for value: Variant in bindings:
+		var binding := Shortcuts.normalize(value)
+		if not binding.is_empty():
+			normalized.append(binding)
+	return normalized
