@@ -8,8 +8,8 @@
 | --- | --- |
 | Google Chrome for Testing 151.0.7922.34, headless shell, Linux | Exported HTTPS build loaded with WebAssembly MIME and rendered a playable canvas. The 12-case faction, map, and difficulty matrix passed setup, unit selection, and a harvest order in every case. Browser HUD, training, fog, recovery, and a full Dustline match and rematch passed. |
 | Google Chrome for Testing 158.0.8127.88, headless shell, Linux | Ran the repository Web gate with the matching pinned Godot export. Verified the WebAssembly MIME type, playable canvas, animated scanner, and scanner keyboard controls. |
-| Google Chrome for Testing 151.0.7922.34, full desktop executable, Linux | The process exited before navigation with `process_singleton_posix.cc: socket() failed: Operation not permitted` in the cloud sandbox. Full desktop UI coverage is unavailable here. |
-| Microsoft Edge 158.0.4370.45, Linux | The process exited before navigation with the same POSIX singleton socket error. Edge gameplay remains unverified. |
+| Google Chrome for Testing 151.0.7922.34, full desktop executable, Linux | Headless and headed Xorg launches exited before navigation with `process_singleton_posix.cc: socket() failed: Operation not permitted` in the cloud sandbox. Full desktop UI coverage is unavailable here. |
+| Microsoft Edge 158.0.4370.45, Linux | Both headless and headed Xorg launches exited before navigation with the same POSIX singleton socket error. Edge gameplay remains unverified. |
 | Mozilla Firefox 147.0.3 and 161.0, Linux | Actual Firefox rendered the exported HTTPS game with WebGL 2 under a dummy Xorg display and Mesa software GL. Keyboard input activated the scanner, launched Dustline Basin, and allowed the window to resize in the match. Stock headless Firefox on this host reported WebGL 2 unavailable. |
 | Safari, macOS | No macOS or Safari device was available. |
 
@@ -30,7 +30,16 @@ With the pinned Godot templates installed, running `python tests/settings/browse
 
 ## Extended runs and remaining gates
 
-The 30-minute browser stress fixture and a separate production Dustline session were started on the software-only host. This checkpoint records shorter functional checks while the extended runs complete. Measure the 720p 200-unit target with an integrated GPU and verify the 30 FPS and 512 MB targets on that hardware. Desktop Edge and Safari still need a target device.
+Both extended checks used Chromium 151.0.7922.34 at 1280 × 720 with SwiftShader. The fixture kept 200 unit objects and two structures in the exported Dustline scene at Medium and disabled AI orders to keep the count steady. The production pass left AI enabled and had no scripted player input apart from starting the match and restarting after a result. The fixture and production session overlapped, so the frame times describe this software QA environment.
+
+| Run | Duration | Frames | Average FPS | Median | p95 | p99 | Browser, renderer, and software GPU PSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 200-unit stress fixture | 1800.56 s | 7,982 | 4.43 | 233.30 ms | 350.00 ms | 433.40 ms | 495.5 MB at the final sample |
+| Production Dustline against the AI | 1800.14 s | 21,652 | 12.03 | 83.30 ms | 133.40 ms | 183.30 ms | 501.9–622.3 MB across 30 roughly minute-spaced samples, median 535.4 MB, final 587.0 MB |
+
+The stress fixture held all 200 units, advanced from tick 5 to 20,763, and peaked at 259 draw calls. The player returned to a playable Dustline match after 7 observed result screens over the production session. Both completed without browser page errors or application script errors in the harnesses.
+
+Release sign-off still needs 720p target-hardware measurements for the 200-unit scene against the 30 FPS and 512 MB budgets, plus desktop Chrome, Edge, and Safari coverage where unavailable here. The software-rendered FPS and process PSS do not verify the integrated-GPU targets.
 
 ## Reproduce
 
