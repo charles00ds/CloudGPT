@@ -106,8 +106,9 @@ def main():
                     page.mouse.click(127.5, 494)
                 camera = literal_eval(jump.value.text.partition("=")[2])
                 assert abs(camera[0] - 32) <= 2 and abs(camera[1] + 6) <= 2, camera
+                with expect("IRON_FRONT_ARENA_ATTACK_ARMED"):
+                    page.keyboard.press("KeyA", delay=75)
                 with expect("IRON_FRONT_ARENA_ORDER=Attack-move"):
-                    page.keyboard.press("A")
                     page.mouse.click(*project((29, -6), camera))
 
             result = end.value.text.partition("=")[2]
