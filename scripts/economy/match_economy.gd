@@ -32,6 +32,7 @@ var deposits: Dictionary[Vector2i, int] = {}
 var jobs: Dictionary[int, WorkOrder] = {}
 var construction_queues: Dictionary[int, Array] = {}
 var harvest_orders: Dictionary[int, HarvestOrder] = {}
+var _reserved_placement: Dictionary[Vector2i, bool] = {}
 
 var _grid: Grid
 var _units: Dictionary[int, Unit]
@@ -48,6 +49,11 @@ func _init(grid: Grid, units: Dictionary[int, Unit], occupied: Dictionary[Vector
 	_occupied = occupied
 	_spawn = spawn
 	_tick_rate = tick_rate
+
+
+func reserve_placement(cells: Array[Vector2i]) -> void:
+	for cell in cells:
+		_reserved_placement[cell] = true
 
 
 func start_player(player_id: int, headquarters: Vector2i, side: StringName = Factions.MERIDIAN) -> bool:
@@ -285,7 +291,7 @@ func _footprint_clear(area: Rect2i) -> bool:
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var cell := Vector2i(x, y)
-			if not _grid.is_walkable(cell) or _occupied.has(cell):
+			if not _grid.is_walkable(cell) or _occupied.has(cell) or _reserved_placement.has(cell):
 				return false
 	return true
 

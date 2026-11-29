@@ -49,7 +49,10 @@ func _init(area: Rect2i, blocked_cells: Array[Vector2i], session_seed: int) -> v
 	combat = Combat.new(grid, units, occupied, economy, fog, TICKS_PER_SECOND)
 
 
-func enable_skirmish(player_id: int, opponent_id: int, automated: bool = true, fog_enabled: bool = false) -> void:
+func enable_skirmish(
+	player_id: int, opponent_id: int, automated: bool = true, fog_enabled: bool = false,
+	difficulty: Opponent.Difficulty = Opponent.Difficulty.NORMAL,
+) -> void:
 	_skirmish_player = player_id
 	_skirmish_opponent = opponent_id
 	if fog_enabled:
@@ -57,7 +60,7 @@ func enable_skirmish(player_id: int, opponent_id: int, automated: bool = true, f
 		fog.track(opponent_id)
 		fog.refresh(units, economy)
 	if automated:
-		_computer = Opponent.new(opponent_id, player_id, TICKS_PER_SECOND)
+		_computer = Opponent.new(opponent_id, player_id, TICKS_PER_SECOND, difficulty, seed)
 
 
 func add_unit(id: int, player: int, cell: Vector2i, kind: StringName = &"") -> bool:

@@ -1,6 +1,8 @@
 extends Node3D
 ## Static terrain only. Match setup owns units, deposits and the game camera.
 
+const Fog := preload("res://scripts/fog/match_fog.gd")
+const TerrainShroud := preload("res://scripts/fog/terrain_shroud.gd")
 const Layout := preload("res://data/maps/frozen_relay/layout.gd")
 const BARRIER := preload("res://assets/models/frontier/props/industrial_barrier.glb")
 const WRECK := preload("res://assets/models/frontier/props/relay_wreck.glb")
@@ -16,6 +18,20 @@ const RUST := Color("#bb754c")
 const FLUX_MARKER := Color("#be9b52")
 
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
+var _props: Dictionary[Vector2i, Node3D] = {}
+var _fog_revision := -1
+
+
+func setup_fog(texture: Texture2D) -> void:
+	TerrainShroud.apply(self, Layout.BOUNDS, texture)
+
+
+func update_fog(fog: Fog, player: int) -> void:
+	if _fog_revision == fog.revision:
+		return
+	_fog_revision = fog.revision
+	for cell in _props:
+		_props[cell].visible = fog.state_at(player, cell) != Fog.State.UNEXPLORED
 
 
 func _ready() -> void:
@@ -88,6 +104,7 @@ func _slab(area: Rect2, elevation: float, height: float, color: Color) -> void:
 	block.material = _materials[color]
 	var view := MeshInstance3D.new()
 	view.mesh = block
+	view.set_meta(&"terrain_color", color)
 	var center := area.get_center() - Vector2(0.5, 0.5)
 	view.position = Vector3(center.x, elevation, center.y)
 	add_child(view)
@@ -98,3 +115,4 @@ func _prop(asset: PackedScene, cell: Vector2i, lift: float, yaw: float) -> void:
 	view.position = Vector3(cell.x, lift, cell.y)
 	view.rotation.y = yaw
 	add_child(view)
+	_props[cell] = view

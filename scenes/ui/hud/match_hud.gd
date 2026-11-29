@@ -21,6 +21,7 @@ signal settings_changed
 var simulation: Simulation
 var player := 1
 var map_name := ""
+var map_metadata: Dictionary
 var fog_texture: FogTexture
 var settings: Settings
 var _minimap: Minimap
@@ -213,6 +214,7 @@ func _build_corner() -> void:
 	_minimap.simulation = simulation
 	_minimap.fog_texture = fog_texture
 	_minimap.player = player
+	_minimap.map_metadata = map_metadata
 	_minimap.sector_selected.connect(request_camera.emit)
 	box.add_child(_minimap)
 

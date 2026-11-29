@@ -26,7 +26,7 @@ def start_skirmish(browser, url, self_signed, faction):
         if faction == "forge":
             page.keyboard.press("Tab")
             page.keyboard.press("Enter")
-        for _ in range(4 if faction == "forge" else 5):
+        for _ in range(7 if faction == "forge" else 8):
             page.keyboard.press("Tab")
         with page.expect_console_message(lambda event: f"IRON_FRONT_DUSTLINE_FACTION={faction}" in event.text, timeout=15000):
             page.keyboard.press("Enter")

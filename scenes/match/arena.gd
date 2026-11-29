@@ -13,8 +13,8 @@ const Structure := preload("res://scripts/construction/match_structure.gd")
 const CombatFeedback := preload("res://scenes/units/combat_feedback.gd")
 const Outcome := preload("res://scripts/simulation/outcomes/match_outcome.gd")
 const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
-const Dustline := preload("res://data/maps/dustline_basin/layout.gd")
-const DustlineTerrain := preload("res://scenes/maps/dustline_basin/terrain.gd")
+const Battlefield := preload("res://scenes/match/battlefield.gd")
+const Opponent := preload("res://scripts/ai/skirmish_opponent.gd")
 const DustlineOverview := preload("res://scenes/maps/dustline_basin/overview.gd")
 const MatchHud := preload("res://scenes/ui/hud/match_hud.gd")
 const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
@@ -30,11 +30,14 @@ const ARENA := Rect2i(-13, -10, 26, 20)
 const CAMERA_OFFSET := Vector3(11.0, 15.0, 13.0)
 
 @export var skirmish := false
-@export var dustline_basin := false
+@export var battlefield_id: StringName
+
+var battlefield: Battlefield
+var difficulty := Opponent.Difficulty.NORMAL
 
 var simulation: Simulation
 var fog_texture: FogTexture
-var terrain: DustlineTerrain
+var terrain: Node3D
 var player_faction := Factions.MERIDIAN
 var overview: DustlineOverview
 var economy_view := EconomyView.new()
@@ -69,27 +72,32 @@ func _ready() -> void:
 		Vector2i(1, 1), Vector2i(3, -4), Vector2i(4, -4),
 	]
 	var seed := SEED
-	if dustline_basin:
-		blocked = Dustline.blocked_cells()
-		seed = Dustline.SEED
-		player_faction = get_tree().get_meta(&"dustline_faction", Factions.MERIDIAN)
-		if get_tree().has_meta(&"dustline_seed"):
-			seed = int(get_tree().get_meta(&"dustline_seed"))
-	simulation = Simulation.new(Dustline.BOUNDS if dustline_basin else ARENA, blocked, seed)
+	var bounds := ARENA
+	if not battlefield_id.is_empty():
+		battlefield = Battlefield.new(battlefield_id)
+		bounds = battlefield.bounds
+		blocked = battlefield.blocked
+		player_faction = get_tree().get_meta(&"skirmish_faction", Factions.MERIDIAN)
+		difficulty = get_tree().get_meta(&"skirmish_difficulty", Opponent.Difficulty.NORMAL)
+		seed = int(get_tree().get_meta(&"skirmish_seed", battlefield.seed))
+	simulation = Simulation.new(bounds, blocked, seed)
 	_build_stage(blocked)
 	simulation.unit_added.connect(_on_unit_added)
-	if dustline_basin:
-		_spawn_dustline()
+	if battlefield != null:
+		simulation.economy.reserve_placement(battlefield.placement_blocked)
+		_spawn_battlefield()
 	else:
 		_spawn_test_arena()
 	home_cell = Vector2i(roundi(camera_target.x), roundi(camera_target.z))
 	if skirmish:
-		simulation.enable_skirmish(PLAYER, OPPONENT_ID, true, dustline_basin)
-		if dustline_basin:
+		simulation.enable_skirmish(PLAYER, OPPONENT_ID, true, battlefield != null, difficulty)
+		if battlefield != null:
 			fog_texture = FogTexture.new(simulation, PLAYER)
 			terrain.setup_fog(fog_texture.texture)
 			terrain.update_fog(simulation.fog, PLAYER)
-			print("IRON_FRONT_DUSTLINE_FACTION=", player_faction)
+			print("IRON_FRONT_BATTLEFIELD_FACTION=", player_faction)
+			if battlefield_id == Battlefield.DUSTLINE:
+				print("IRON_FRONT_DUSTLINE_FACTION=", player_faction)
 		var feedback := CombatFeedback.new()
 		add_child(feedback)
 		simulation.combat.damage_applied.connect(
@@ -115,24 +123,24 @@ func _ready() -> void:
 	_refresh_unit_visibility()
 	_show_selection()
 	print("IRON_FRONT_ARENA_READY seed=", seed)
-	if dustline_basin:
-		print("IRON_FRONT_DUSTLINE_READY")
+	if battlefield != null:
+		print("IRON_FRONT_BATTLEFIELD_READY=", battlefield.name, " difficulty=", Opponent.DIFFICULTY_NAMES[difficulty], " seed=", seed)
+		if battlefield_id == Battlefield.DUSTLINE:
+			print("IRON_FRONT_DUSTLINE_READY")
 
 
-func _spawn_dustline() -> void:
-	var headquarters := Rect2i(Dustline.HOME, Vector2i(2, 2))
-	simulation.economy.start_player(PLAYER, headquarters.position, player_faction)
-	simulation.economy.start_player(OPPONENT_ID, Dustline.opposing_footprint(headquarters).position, Factions.opponent(player_faction))
-	var deposits := Dustline.deposits()
-	for cell in deposits:
-		simulation.economy.add_deposit(cell, deposits[cell])
+func _spawn_battlefield() -> void:
+	simulation.economy.start_player(PLAYER, battlefield.home, player_faction)
+	simulation.economy.start_player(OPPONENT_ID, Battlefield.opposite_home(battlefield.home), Factions.opponent(player_faction))
+	for cell in battlefield.deposits:
+		simulation.economy.add_deposit(cell, battlefield.deposits[cell])
 	var id := 1
-	for kind: StringName in Dustline.STARTERS:
-		for cell: Vector2i in Dustline.STARTERS[kind]:
+	for kind: StringName in battlefield.starters:
+		for cell: Vector2i in battlefield.starters[kind]:
 			simulation.add_unit(id, PLAYER, cell, kind)
-			simulation.add_unit(id + 1, OPPONENT_ID, Dustline.opposite(cell), kind)
+			simulation.add_unit(id + 1, OPPONENT_ID, Battlefield.opposite(cell), kind)
 			id += 2
-	_center_on_cell(Dustline.CAMERA_START)
+	_center_on_cell(battlefield.camera_start)
 
 
 func _spawn_test_arena() -> void:
@@ -250,7 +258,7 @@ func _mouse_button(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
 				var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
-				camera.size = clampf(camera.size + direction * 1.6, 10.0, 48.0 if dustline_basin else 29.0)
+				camera.size = clampf(camera.size + direction * 1.6, 10.0, 48.0 if battlefield != null else 29.0)
 		_:
 			return
 	get_viewport().set_input_as_handled()
@@ -518,11 +526,11 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 	sun.light_energy = 1.2
 	add_child(sun)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 24.0 if dustline_basin else 20.0
+	camera.size = 24.0 if battlefield != null else 20.0
 	camera.current = true
 	add_child(camera)
-	if dustline_basin:
-		terrain = DustlineTerrain.new()
+	if battlefield != null:
+		terrain = Battlefield.terrain_for(battlefield_id)
 		add_child(terrain)
 		return
 	var floor := _box(Vector3(ARENA.size.x, 0.12, ARENA.size.y), Color("#263649"))
@@ -575,7 +583,7 @@ func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	views[id] = view
 	var faction := simulation.economy.faction(owner)
 	var color: Color = Factions.COLORS[faction]
-	if dustline_basin and Profile.UNITS.has(kind):
+	if battlefield != null and Profile.UNITS.has(kind):
 		var model: String = Profile.UNITS[kind].model
 		var asset := load("res://assets/models/%s/units/%s.glb" % [faction, model]) as PackedScene
 		if asset != null:
@@ -644,8 +652,8 @@ func _build_overlay() -> void:
 	canvas.add_child(overlay)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if simulation.fog.tracks(PLAYER):
-		_install_match_hud(canvas, Dustline.NAME)
+	if battlefield != null and simulation.fog.tracks(PLAYER):
+		_install_match_hud(canvas)
 		return
 
 	var header := PanelContainer.new()
@@ -662,8 +670,8 @@ func _build_overlay() -> void:
 	header.add_child(row)
 	var title := Label.new()
 	title.text = "IRON FRONT  /  SKIRMISH" if skirmish else "IRON FRONT  /  FIELD MANEUVERS"
-	if dustline_basin:
-		title.text = "IRON FRONT  /  DUSTLINE BASIN  /  %s" % Factions.NAMES[player_faction]
+	if battlefield != null:
+		title.text = "IRON FRONT  /  %s  /  %s" % [battlefield.name.to_upper(), Factions.NAMES[player_faction]]
 	title.add_theme_font_size_override("font_size", 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
@@ -688,31 +696,37 @@ func _build_overlay() -> void:
 	help.text = "Click / drag select · Right-click move or harvest Flux · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
 	if skirmish:
 		help.text = "Right-click to move, attack, harvest or repair · A attack-move · S stop · H hold\nDestroy all enemy command and production buildings · Arrows pan · Wheel zoom"
-	if dustline_basin:
+	if battlefield != null:
 		help.text = "Right-click move, attack, harvest or repair · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Click minimap to jump · Home returns to base"
 		overview = DustlineOverview.new()
 		overview.simulation = simulation
 		overview.fog_texture = fog_texture
+		overview.configure(battlefield.name, battlefield.bounds, battlefield.overview)
 		canvas.add_child(overview)
 		overview.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
 		overview.offset_left = 10.0
 		overview.offset_right = 172.0
 		overview.offset_top = -249.0
 		overview.offset_bottom = -68.0
-		overview.sector_selected.connect(func(cell: Vector2i) -> void:
-			_center_on_cell(cell)
-			print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
-		)
+		overview.sector_selected.connect(_jump_to_battlefield_sector)
 	footer.add_child(help)
 
 
-func _install_match_hud(canvas: CanvasLayer, map_title: String) -> void:
+func _jump_to_battlefield_sector(cell: Vector2i) -> void:
+	_center_on_cell(cell)
+	print("IRON_FRONT_BATTLEFIELD_CAMERA=", cell)
+	if battlefield_id == Battlefield.DUSTLINE:
+		print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
+
+
+func _install_match_hud(canvas: CanvasLayer) -> void:
 	match_hud = MatchHud.new()
 	match_hud.simulation = simulation
 	match_hud.player = PLAYER
 	match_hud.fog_texture = fog_texture
 	match_hud.settings = settings
-	match_hud.map_name = "%s · %s" % [map_title, Factions.NAMES[player_faction]]
+	match_hud.map_name = "%s · %s" % [battlefield.name, Factions.NAMES[player_faction]]
+	match_hud.map_metadata = battlefield.overview
 	match_hud.request_build.connect(func(kind: StringName) -> void:
 		target_kind = -1
 		attack_target_pending = false
@@ -727,10 +741,7 @@ func _install_match_hud(canvas: CanvasLayer, map_title: String) -> void:
 			_issue_economy(kind, subject, entity, Vector2i.ZERO)
 	)
 	match_hud.request_target.connect(_arm_target)
-	match_hud.request_camera.connect(func(cell: Vector2i) -> void:
-		_center_on_cell(cell)
-		print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
-	)
+	match_hud.request_camera.connect(_jump_to_battlefield_sector)
 	match_hud.request_exit.connect(func() -> void:
 		get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn")
 	)
