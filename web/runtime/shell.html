@@ -20,13 +20,41 @@
     button { min-height: 2.75rem; padding: .4rem 1rem; color: #082027; background: #72e2e4;
       border: 0; border-radius: .25rem; font: 700 1rem system-ui, sans-serif; cursor: pointer; }
     button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+    .assistive-only, #browser-controls-toggle.quiet:not(:focus) { position: fixed; width: 1px; height: 1px;
+      overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
+    #browser-controls-toggle { position: fixed; z-index: 1; right: .75rem; bottom: .75rem; }
+    #browser-controls-toggle.relay { top: .75rem; bottom: auto; }
+    #browser-controls { position: fixed; z-index: 2; top: .75rem; right: .75rem;
+      width: min(26rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 1.5rem);
+      overflow: auto; padding: 1rem; background: #102538; border: 1px solid #72e2e4;
+      border-radius: .5rem; box-shadow: 0 .25rem 1.75rem #0009; }
+    #browser-controls h2 { margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+    #browser-controls p { margin: .5rem 0; white-space: pre-line; }
+    #browser-controls-list { display: grid; gap: .6rem; margin-top: .75rem; }
+    #browser-controls label { display: grid; gap: .2rem; }
+    #browser-controls input, #browser-controls select { width: 100%; min-height: 2.75rem;
+      padding: .25rem .5rem; color: #f4f8fa; background: #07111c; border: 1px solid #72e2e4;
+      border-radius: .25rem; font: inherit; }
+    #browser-controls :focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    #browser-controls button[aria-pressed="true"] { color: #f4f8fa; background: #174b62; border: 1px solid #72e2e4; }
+    #browser-controls button:disabled { background: #bccbd2; color: #203043; cursor: default; }
+    #browser-controls-close { margin-top: .75rem; }
   </style>
   $GODOT_HEAD_INCLUDE
 </head>
 <body>
-  <canvas id="canvas" aria-label="IRON FRONT game">
-    Your browser does not support the canvas required to display IRON FRONT.
+  <canvas id="canvas" aria-label="IRON FRONT game" aria-describedby="browser-controls-tip">
+    <span aria-hidden="true">Your browser does not support the canvas required to display IRON FRONT.</span>
   </canvas>
+  <p id="browser-controls-tip" class="assistive-only">Press F8 for keyboard and screen reader controls.</p>
+  <button id="browser-controls-toggle" type="button" aria-controls="browser-controls"
+    aria-expanded="false" aria-keyshortcuts="F8" hidden>Browser controls (F8)</button>
+  <section id="browser-controls" aria-labelledby="browser-controls-heading" hidden>
+    <h2 id="browser-controls-heading" tabindex="-1"></h2>
+    <p id="browser-controls-status" role="status"></p>
+    <div id="browser-controls-list"></div>
+    <button id="browser-controls-close" type="button">Return focus to game canvas</button>
+  </section>
   <div id="loading">
     <section class="panel" aria-labelledby="title">
       <h1 id="title">IRON FRONT</h1>
@@ -44,10 +72,145 @@
     const message = document.getElementById("message");
     const progress = document.getElementById("progress");
     const retry = document.getElementById("retry");
+    const controlsToggle = document.getElementById("browser-controls-toggle");
+    const controlsPanel = document.getElementById("browser-controls");
+    const controlsHeading = document.getElementById("browser-controls-heading");
+    const controlsStatus = document.getElementById("browser-controls-status");
+    const controlsList = document.getElementById("browser-controls-list");
+    const controlsClose = document.getElementById("browser-controls-close");
     let interrupted = false;
+    let ready = false;
+    let gameAction;
+    let screen;
+    let canvasTabIndex;
+    const controls = new Map();
+
+    function renderControl(item) {
+      let input;
+      let container;
+      if (item.kind === "choice" || item.kind === "field") {
+        container = document.createElement("label");
+        const caption = document.createElement("span");
+        caption.textContent = item.label;
+        input = document.createElement(item.kind === "choice" ? "select" : "input");
+        input.id = "browser-control-" + item.id;
+        container.htmlFor = input.id;
+        container.append(caption, input);
+        if (item.kind === "field") {
+          input.inputMode = "numeric";
+          input.maxLength = 32;
+          input.autocomplete = "off";
+        }
+        input.addEventListener(item.kind === "field" ? "input" : "change", () => {
+          gameAction(item.id, input.value);
+        });
+      } else {
+        input = document.createElement("button");
+        input.type = "button";
+        input.addEventListener("click", () => gameAction(item.id, ""));
+        container = input;
+      }
+      controls.set(item.id, input);
+      return container;
+    }
+
+    function updateControl(input, item) {
+      input.disabled = item.disabled;
+      if (item.kind === "choice") {
+        const signature = JSON.stringify(item.options);
+        if (input.dataset.choices !== signature) {
+          const options = item.options.map((option, index) => {
+            const element = new Option(option.label, String(index));
+            element.disabled = option.disabled;
+            return element;
+          });
+          input.replaceChildren(...options);
+          input.dataset.choices = signature;
+        }
+        input.value = item.value;
+      } else if (item.kind === "field") {
+        if (input.value !== item.value) input.value = item.value;
+      } else {
+        input.textContent = item.label;
+        if (Object.hasOwn(item, "pressed")) input.setAttribute("aria-pressed", String(item.pressed));
+      }
+    }
+
+    function showControls() {
+      if (!ready || interrupted || !screen || !controlsPanel.hidden) return;
+      canvasTabIndex = canvas.getAttribute("tabindex");
+      canvas.tabIndex = -1;
+      controlsToggle.hidden = true;
+      controlsToggle.setAttribute("aria-expanded", "true");
+      controlsPanel.hidden = false;
+      controlsHeading.focus();
+    }
+
+    function hideControls(returnFocus = true) {
+      if (controlsPanel.hidden) return;
+      controlsPanel.hidden = true;
+      controlsToggle.hidden = !screen || interrupted;
+      controlsToggle.setAttribute("aria-expanded", "false");
+      if (canvasTabIndex === null) canvas.removeAttribute("tabindex");
+      else canvas.setAttribute("tabindex", canvasTabIndex);
+      if (returnFocus) canvas.focus();
+    }
+
+    window.IronFrontControls = {
+      connectGame(callback) { gameAction = callback; },
+      publish(payload) {
+        const state = JSON.parse(payload);
+        const changed = screen !== state.screen;
+        const refocus = changed && controlsPanel.contains(document.activeElement);
+        screen = state.screen;
+        controlsHeading.textContent = state.title;
+        if (controlsStatus.textContent !== state.detail) controlsStatus.textContent = state.detail;
+        controlsToggle.classList.toggle("quiet", !state.launcherVisible);
+        controlsToggle.classList.toggle("relay", state.screen.endsWith(":Relay"));
+        if (changed) {
+          controls.clear();
+          controlsList.replaceChildren(...state.controls.map(renderControl));
+        }
+        for (const item of state.controls) updateControl(controls.get(item.id), item);
+        if (refocus) controlsHeading.focus();
+        controlsToggle.hidden = !ready || interrupted || !controlsPanel.hidden;
+      },
+      clear() {
+        const refocus = controlsPanel.contains(document.activeElement);
+        screen = null;
+        controls.clear();
+        controlsList.replaceChildren();
+        controlsHeading.textContent = "Changing screens";
+        controlsStatus.textContent = "Waiting for the game.";
+        controlsToggle.hidden = true;
+        if (refocus) controlsHeading.focus();
+      },
+      focus(id) {
+        if (controlsPanel.hidden || !controlsPanel.contains(document.activeElement)) return false;
+        controls.get(id)?.focus();
+        return true;
+      }
+    };
+
+    controlsToggle.addEventListener("click", showControls);
+    controlsClose.addEventListener("click", () => hideControls());
+    window.addEventListener("keydown", event => {
+      if (event.code !== "F8" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+          || interrupted || !screen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (controlsPanel.hidden) showControls();
+      else hideControls();
+    }, true);
+    for (const name of ["keydown", "keyup", "keypress"]) {
+      controlsPanel.addEventListener(name, event => event.stopPropagation());
+    }
 
     function showRecovery(text, action) {
       interrupted = true;
+      hideControls(false);
+      controlsToggle.hidden = true;
       overlay.hidden = false;
       progress.hidden = true;
       retry.hidden = false;
@@ -82,7 +245,11 @@
               : "Starting the battlefield…";
           }
         }).then(() => {
-          if (!interrupted) overlay.hidden = true;
+          if (!interrupted) {
+            ready = true;
+            overlay.hidden = true;
+            controlsToggle.hidden = !screen;
+          }
         }).catch(error => {
           console.error(error);
           showRecovery("The game could not finish loading. Check your connection and retry.", "Retry loading");

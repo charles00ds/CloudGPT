@@ -4,7 +4,7 @@ import argparse
 from math import hypot
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect as check, sync_playwright
 
 
 VIEWPORT = {"width": 1152, "height": 648}
@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--chromium")
     parser.add_argument("--self-signed", action="store_true")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--semantic-results", action="store_true")
     args = parser.parse_args()
 
     with sync_playwright() as playwright:
@@ -115,8 +116,19 @@ def main():
                 page.mouse.click(*ground((-20, 1)))
             save("training-complete")
 
+            if args.semantic_results:
+                page.keyboard.press("F8")
+                panel = page.locator("#browser-controls")
+                check(panel.get_by_role("heading", name="Training complete")).to_be_focused()
+                check(panel.get_by_role("button", name="Replay training")).to_be_visible()
+                check(panel.get_by_role("button", name="Return to operations")).to_be_visible()
+                page.keyboard.press("Tab")
+                check(panel.get_by_role("button", name="Configure skirmish")).to_be_focused()
             with expect("IRON_FRONT_CONSOLE_SCREEN=Skirmish"):
                 page.keyboard.press("Enter")  # Configure skirmish
+            if args.semantic_results:
+                check(panel.get_by_role("heading", name="Skirmish setup")).to_be_focused()
+                page.keyboard.press("F8")
             save("skirmish-setup")
             with expect("IRON_FRONT_DUSTLINE_READY"):
                 page.mouse.click(575, 544)  # Start skirmish
