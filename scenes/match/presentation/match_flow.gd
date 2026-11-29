@@ -5,16 +5,30 @@ const Audio := preload("res://scripts/audio/session_audio.gd")
 const Kit := preload("res://scripts/ui/components/console_kit.gd")
 const Palette := preload("res://scenes/ui/theme/console_theme.gd")
 const ConsoleRoute := preload("res://scenes/menu/console_route.gd")
+const WebControls := preload("res://scripts/ui/browser_controls.gd")
 
 signal paused_changed(paused: bool)
 
 var paused := false
 var finished := false
 var _pause_shell: Control
+var _battlefield_title := ""
 
 
 func _ready() -> void:
 	layer = 3
+
+
+func present_battlefield(title: String) -> void:
+	_battlefield_title = title
+	WebControls.present(self, "Battlefield", title,
+		"Use the game canvas to select units and issue battlefield orders.", [
+			WebControls.action("pause-match", "Pause match", toggle_pause),
+		], false)
+
+
+func _exit_tree() -> void:
+	WebControls.clear(self)
 
 
 func toggle_pause() -> void:
@@ -44,6 +58,7 @@ func _resume() -> void:
 	_pause_shell.queue_free()
 	_pause_shell = null
 	paused_changed.emit(false)
+	present_battlefield(_battlefield_title)
 
 
 func _restart() -> void:
@@ -81,6 +96,7 @@ func show_results(title: String, detail: String, stats: String, training: bool) 
 		stack.add_child(record)
 	var primary := Kit.button("Configure skirmish" if training else "Play again", &"ConsolePrimary")
 	stack.add_child(primary)
+	var controls: Array[Dictionary] = [WebControls.button("match-results-primary", primary)]
 	if training:
 		primary.pressed.connect(func() -> void:
 			Audio.current(get_tree()).interface_cue(&"confirm")
@@ -89,9 +105,13 @@ func show_results(title: String, detail: String, stats: String, training: bool) 
 		var retry := Kit.button("Replay training")
 		stack.add_child(retry)
 		retry.pressed.connect(_restart)
+		controls.append(WebControls.button("replay-training", retry))
 	else:
 		primary.pressed.connect(_restart)
 	primary.grab_focus()
 	var back := Kit.button("Return to operations")
 	back.pressed.connect(_return_to_menu)
 	stack.add_child(back)
+	controls.append(WebControls.button("results-operations", back))
+	var results_detail := detail if stats.is_empty() else "%s\n%s" % [detail, stats]
+	WebControls.present(self, "Results", title, results_detail, controls)

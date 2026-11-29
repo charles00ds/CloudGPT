@@ -11,6 +11,7 @@ const Palette = preload("res://scenes/ui/theme/console_theme.gd")
 const MapVisual = preload("res://scenes/menu/tactical_map.gd")
 const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
 const SettingsPanel := preload("res://scenes/ui/hud/settings_panel.gd")
+const WebControls := preload("res://scripts/ui/browser_controls.gd")
 const NAVIGATION: Array[String] = ["Operations", "Skirmish", "Tutorial", "Settings", "Credits"]
 const FACTIONS := ["Meridian Coalition", "Forge Directorate"]
 const MAPS := ["Dustline Basin", "Frozen Relay"]
@@ -35,6 +36,9 @@ var first_focus: Control
 var nav_buttons: Dictionary = {}
 var notice: Label
 var transition: Tween
+var _web_title := ""
+var _web_detail := ""
+var _web_controls: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -44,6 +48,9 @@ func _ready() -> void:
 
 func show_screen(screen: String) -> void:
 	current_screen = screen
+	_web_title = screen
+	_web_detail = ""
+	_web_controls.clear()
 	if transition != null:
 		transition.kill()
 	for child in get_children():
@@ -70,6 +77,15 @@ func show_screen(screen: String) -> void:
 		transition.tween_property(content, "modulate:a", 1.0, 0.14)
 	if is_instance_valid(first_focus):
 		_restore_focus.call_deferred(first_focus)
+	_publish_web_screen()
+
+
+func _exit_tree() -> void:
+	WebControls.clear(self)
+
+
+func _publish_web_screen() -> void:
+	WebControls.present(self, current_screen, _web_title, _web_detail, _web_controls)
 
 
 func set_match_available(available: bool) -> void:
@@ -124,6 +140,7 @@ func _build_frame() -> void:
 		tab.set_pressed_no_signal(current_screen == title)
 		tab.pressed.connect(_navigate.bind(title))
 		nav_buttons[title] = tab
+		_web_controls.append(WebControls.button("nav-" + title, tab))
 		header.add_child(tab)
 	view.add_child(header)
 	view.add_child(HSeparator.new())
@@ -153,6 +170,8 @@ func _build_frame() -> void:
 
 
 func _build_operations() -> void:
+	_web_title = "Operations"
+	_web_detail = "Secure Flux deposits, build your base, and command your forces."
 	var hero := Kit.row(28)
 	hero.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(hero)
@@ -171,6 +190,7 @@ func _build_operations() -> void:
 	primary.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	primary.pressed.connect(show_screen.bind("Skirmish"))
 	lead.add_child(primary)
+	_web_controls.append(WebControls.button("configure-skirmish", primary))
 	first_focus = primary
 	var secondary := Kit.button("Field training" if tutorial_ready else "Open relay demo")
 	secondary.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -179,6 +199,7 @@ func _build_operations() -> void:
 	else:
 		secondary.pressed.connect(_open_foundation)
 	lead.add_child(secondary)
+	_web_controls.append(WebControls.button("training-entry", secondary))
 	Kit.fill(lead)
 
 	var intelligence := PanelContainer.new()
@@ -218,8 +239,11 @@ func _build_setup() -> void:
 	seed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if configuration["seed"] != null:
 		seed.text = str(configuration["seed"])
+	seed.max_length = 32
+	seed.text_changed.connect(func(_value: String) -> void: WebControls.refresh(self, _web_detail))
 	seed_row.add_child(seed)
 	fields.add_child(seed_row)
+	_web_controls.append(WebControls.field("seed", "Optional seed", seed))
 	var start := Kit.button("Start skirmish", &"ConsolePrimary")
 	start.disabled = not match_ready
 	if not match_ready:
@@ -228,7 +252,9 @@ func _build_setup() -> void:
 	start.pressed.connect(func() -> void:
 		if not seed.text.is_empty() and not seed.text.is_valid_int():
 			notice.text = "Enter a whole number for the seed."
-			seed.grab_focus()
+			WebControls.refresh(self, notice.text)
+			if not WebControls.focus(self, "seed"):
+				seed.grab_focus()
 			return
 		configuration["seed"] = null if seed.text.is_empty() else seed.text.to_int()
 		Audio.current(get_tree()).interface_cue(&"confirm")
@@ -236,6 +262,7 @@ func _build_setup() -> void:
 		start_requested.emit(configuration.duplicate(true))
 	)
 	fields.add_child(start)
+	_web_controls.append(WebControls.button("start-skirmish", start))
 
 
 func _add_choice(parent: Container, title: String, key: String, options: PackedStringArray) -> void:
@@ -243,9 +270,11 @@ func _add_choice(parent: Container, title: String, key: String, options: PackedS
 	group.add_child(Kit.label(title, 17))
 	var tabs := Kit.tabs(options, options.find(configuration[key]), func(index: int) -> void:
 		configuration[key] = options[index]
+		WebControls.refresh(self)
 	)
 	group.add_child(tabs)
 	parent.add_child(group)
+	_web_controls.append(WebControls.choice(key, title, tabs))
 	if first_focus == null:
 		first_focus = tabs.get_child(0)
 
@@ -264,11 +293,13 @@ func _build_tutorial() -> void:
 	else:
 		content.add_child(Kit.body_text("Training is unavailable until the tutorial mission is connected.", Palette.WARNING))
 	content.add_child(action)
+	_web_controls.append(WebControls.button("start-training", action))
 	_add_back()
 
 
 func _build_settings() -> void:
 	_heading("Settings", "Customize audio, the command console, and keyboard shortcuts.")
+	_web_detail = "Use the game canvas to change settings."
 	var controls := SettingsPanel.new()
 	controls.settings = preferences
 	content.add_child(controls)
@@ -300,20 +331,24 @@ func _build_pause() -> void:
 	var resume := Kit.button("Resume match", &"ConsolePrimary")
 	resume.pressed.connect(func() -> void: resume_requested.emit())
 	content.add_child(resume)
+	_web_controls.append(WebControls.button("resume-match", resume))
 	first_focus = resume
 	var settings := Kit.button("Settings")
 	settings.pressed.connect(_navigate.bind("Settings"))
 	content.add_child(settings)
+	_web_controls.append(WebControls.button("pause-settings", settings))
 	var restart := Kit.button("Restart match")
 	restart.pressed.connect(func() -> void:
 		_show_dialog("Restart match?", "Current match progress will be lost.", restart_requested.emit, restart)
 	)
 	content.add_child(restart)
+	_web_controls.append(WebControls.button("restart-match", restart))
 	var leave := Kit.button("Return to operations")
 	leave.pressed.connect(func() -> void:
 		_show_dialog("Leave this match?", "Current match progress will be lost.", exit_match_requested.emit, leave)
 	)
 	content.add_child(leave)
+	_web_controls.append(WebControls.button("leave-match", leave))
 
 
 func _build_results() -> void:
@@ -326,6 +361,7 @@ func _build_results() -> void:
 	var again := Kit.button("Configure another skirmish", &"ConsolePrimary")
 	again.pressed.connect(show_screen.bind("Skirmish"))
 	content.add_child(again)
+	_web_controls.append(WebControls.button("another-skirmish", again))
 	first_focus = again
 	_add_back()
 
@@ -375,6 +411,8 @@ func _build_gallery() -> void:
 
 
 func _heading(title: String, detail: String) -> void:
+	_web_title = title
+	_web_detail = detail
 	content.add_child(Kit.label(title, 36))
 	if not detail.is_empty():
 		content.add_child(Kit.body_text(detail))
@@ -384,6 +422,7 @@ func _add_back(destination: String = "Operations") -> void:
 	var back := Kit.button("Back")
 	back.pressed.connect(show_screen.bind(destination))
 	content.add_child(back)
+	_web_controls.append(WebControls.button("back", back))
 	if first_focus == null:
 		first_focus = back
 
@@ -392,6 +431,15 @@ func _show_dialog(title: String, detail: String, accept: Callable, restore: Cont
 	var dialog := Kit.dialog(title, detail, accept, restore)
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(380, 160))
+	WebControls.present(dialog, "Confirmation", title, detail, [
+		WebControls.button("cancel", dialog.get_cancel_button()),
+		WebControls.button("confirm", dialog.get_ok_button()),
+	])
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible and is_inside_tree() and not is_queued_for_deletion():
+			_publish_web_screen()
+	)
+	dialog.tree_exiting.connect(func() -> void: WebControls.clear(dialog))
 
 
 func _open_foundation() -> void:

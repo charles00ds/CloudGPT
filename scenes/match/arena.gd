@@ -159,6 +159,8 @@ func _ready() -> void:
 	_update_camera(0.0)
 	_refresh_unit_visibility()
 	_show_selection()
+	var match_title := "Field training" if training else (battlefield.name if battlefield != null else "Test arena")
+	flow.present_battlefield(match_title)
 	print("IRON_FRONT_ARENA_READY seed=", seed)
 	if training:
 		print("IRON_FRONT_TRAINING_READY")
