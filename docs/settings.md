@@ -29,3 +29,11 @@ Run the isolated tests from the repository root.
 ```sh
 godot --headless --path . --script tests/settings/settings_test.gd
 ```
+
+With the matching Godot Web templates and Playwright Chromium installed, run the browser round-trip and storage-unavailable checks.
+
+```sh
+python tests/settings/browser_settings_smoke.py
+```
+
+Set `CHROMIUM_BIN` to use a system Chromium executable. The smoke test exports an isolated scene, waits for the settings file to reach IndexedDB, and reloads the scene in the same browser session.
