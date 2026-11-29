@@ -4,4 +4,4 @@
 
 [node name="DustlineBasin" instance=ExtResource("1")]
 skirmish = true
-dustline_basin = true
+battlefield_id = &"dustline"
