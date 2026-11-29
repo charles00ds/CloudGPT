@@ -12,6 +12,7 @@ const BUILD_OPTIONS := [&"generator", &"refinery", &"barracks", &"factory"]
 const TRAIN_OPTIONS := [&"rifle", &"rocket", &"engineer", &"harvester"]
 
 signal order_requested(kind: Command.Kind, item: StringName, entity_id: int, cell: Vector2i)
+signal placement_feedback(copy: String)
 
 var _simulation: Simulation
 var _player: int
@@ -31,7 +32,7 @@ var _ghost_material := StandardMaterial3D.new()
 var _seen_tick: int = -1
 
 
-func initialize(simulation: Simulation, player: int) -> void:
+func initialize(simulation: Simulation, player: int, create_sidebar := true) -> void:
 	_simulation = simulation
 	_player = player
 	_simulation.economy.structure_added.connect(_add_structure)
@@ -47,7 +48,8 @@ func initialize(simulation: Simulation, player: int) -> void:
 	_ghost_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_ghost.hide()
 	add_child(_ghost)
-	_build_sidebar()
+	if create_sidebar:
+		_build_sidebar()
 	_refresh()
 
 
@@ -70,32 +72,37 @@ func update_hover(cell: Vector2i) -> void:
 	_ghost.position = _footprint_center(Rect2i(cell, size), 0.16)
 	var reason := _simulation.placement_error(_player, _placing, cell)
 	_ghost_material.albedo_color = Color(0.32, 0.91, 0.72, 0.52) if reason.is_empty() else Color(0.95, 0.29, 0.36, 0.58)
-	_instruction.text = "Click the field to build" if reason.is_empty() else reason
+	_report_placement("Click the field to build" if reason.is_empty() else reason)
 
 
 func cancel_placement() -> void:
 	_placing = &""
 	_ghost.hide()
-	_instruction.text = "Select a harvester and right-click Flux."
+	_report_placement("Right-click for a contextual order.")
 
 
 func submit_placement(cell: Vector2i) -> void:
 	var reason := _simulation.placement_error(_player, _placing, cell)
 	if not reason.is_empty():
-		_instruction.text = reason
+		_report_placement(reason)
 		return
 	order_requested.emit(Command.Kind.CONSTRUCT, _placing, 0, cell)
 	cancel_placement()
 
 
-func _begin_placement(kind: StringName) -> void:
+func begin_placement(kind: StringName) -> void:
 	_placing = kind
 	var size: Vector2i = Catalog.BUILDINGS[kind].size
 	var box := BoxMesh.new()
 	box.size = Vector3(size.x, 0.26, size.y)
 	box.material = _ghost_material
 	_ghost.mesh = box
-	_instruction.text = "Place %s. Esc cancels." % Catalog.BUILDINGS[kind].name
+	_report_placement("Place %s. Esc cancels." % Catalog.BUILDINGS[kind].name)
+
+
+func _report_placement(copy: String) -> void:
+	_instruction.text = copy
+	placement_feedback.emit(copy)
 
 
 func _train(kind: StringName) -> void:
@@ -138,7 +145,8 @@ func _refresh() -> void:
 			material.emission_enabled = false
 			material.albedo_color = Color("#535c63")
 			view.set_meta("depleted", true)
-	_refresh_jobs()
+	if _jobs.is_inside_tree():
+		_refresh_jobs()
 
 
 func _update_availability(button: Button, reason: String) -> void:
@@ -237,7 +245,7 @@ func _build_sidebar() -> void:
 
 func _add_build_button(parent: VBoxContainer, kind: StringName) -> void:
 	var button := _catalog_button(Catalog.BUILDINGS[kind])
-	button.pressed.connect(_begin_placement.bind(kind))
+	button.pressed.connect(begin_placement.bind(kind))
 	parent.add_child(button)
 	_build_buttons[kind] = button
 
@@ -271,6 +279,12 @@ func _catalog_button(data: Dictionary) -> Button:
 		detail += "\nRequires %s" % ", ".join(prerequisites)
 	button.set_meta(&"catalog_tooltip", detail)
 	return button
+
+
+func _exit_tree() -> void:
+	for control in [_hud_title, _power, _instruction, _jobs, _cancel_button]:
+		if control.get_parent() == null:
+			control.free()
 
 
 func _add_structure(structure: Structure) -> void:

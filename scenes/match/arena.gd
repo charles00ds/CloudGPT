@@ -16,6 +16,10 @@ const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
 const Dustline := preload("res://data/maps/dustline_basin/layout.gd")
 const DustlineTerrain := preload("res://scenes/maps/dustline_basin/terrain.gd")
 const DustlineOverview := preload("res://scenes/maps/dustline_basin/overview.gd")
+const MatchHud := preload("res://scenes/ui/hud/match_hud.gd")
+const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
+const Settings := preload("res://scripts/save/settings/settings_service.gd")
+const Shortcuts := preload("res://scripts/save/settings/shortcut_catalog.gd")
 
 const PLAYER: int = 1
 const OPPONENT_ID: int = 2
@@ -37,13 +41,19 @@ var economy_view := EconomyView.new()
 var selection := Selection.new()
 var camera := Camera3D.new()
 var camera_target := Vector3.ZERO
+var home_cell := Vector2i.ZERO
 var status := Label.new()
 var overlay := SelectionOverlay.new()
 var views: Dictionary[int, Node3D] = {}
 var rings: Dictionary[int, MeshInstance3D] = {}
-var pressed_keys: Dictionary[int, bool] = {}
+var pressed_keys: Dictionary[int, StringName] = {}
+var match_hud: MatchHud
+var settings: Settings
+var target_kind := -1
+var target_entity := 0
 var start_pointer := Vector2.ZERO
 var pointer_down: bool = false
+var pointer_seen := false
 var attack_target_pending: bool = false
 var focused: bool = true
 var accumulator: float = 0.0
@@ -72,6 +82,7 @@ func _ready() -> void:
 		_spawn_dustline()
 	else:
 		_spawn_test_arena()
+	home_cell = Vector2i(roundi(camera_target.x), roundi(camera_target.z))
 	if skirmish:
 		simulation.enable_skirmish(PLAYER, OPPONENT_ID, true, dustline_basin)
 		if dustline_basin:
@@ -95,9 +106,10 @@ func _ready() -> void:
 		print("IRON_FRONT_SKIRMISH_READY")
 	simulation.command_resolved.connect(_show_result)
 	simulation.unit_stepped.connect(_on_unit_step)
+	settings = Preferences.current(get_tree())
 	_build_overlay()
 	add_child(economy_view)
-	economy_view.initialize(simulation, PLAYER)
+	economy_view.initialize(simulation, PLAYER, match_hud == null)
 	economy_view.order_requested.connect(_issue_economy)
 	_update_camera(0.0)
 	_refresh_unit_visibility()
@@ -148,7 +160,7 @@ func _spawn_test_arena() -> void:
 
 
 func _process(delta: float) -> void:
-	if not focused:
+	if not focused or (match_hud != null and match_hud.settings_open()):
 		return
 	accumulator += minf(delta, Simulation.TICK_SECONDS * 4.0)
 	while accumulator >= Simulation.TICK_SECONDS:
@@ -174,7 +186,9 @@ func _notification(what: int) -> void:
 		accumulator = 0.0
 		pressed_keys.clear()
 		pointer_down = false
+		pointer_seen = false
 		attack_target_pending = false
+		target_kind = -1
 		overlay.is_dragging = false
 		overlay.queue_redraw()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
@@ -182,6 +196,8 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and not event.pressed:
+		pressed_keys.erase(Shortcuts.from_event(event).keycode)
 	if pointer_down and event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
@@ -190,8 +206,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if match_hud != null and match_hud.settings_open():
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			match_hud.dismiss_settings()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
+		pointer_seen = motion.position != Vector2.ZERO
 		if economy_view.is_placing():
 			economy_view.update_hover(_screen_cell(motion.position))
 		elif pointer_down:
@@ -205,6 +227,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _mouse_button(event: InputEventMouseButton) -> void:
+	if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		var control := get_viewport().gui_get_focus_owner()
+		if control != null:
+			control.release_focus()
 	match event.button_index:
 		MOUSE_BUTTON_LEFT:
 			if event.pressed:
@@ -213,8 +239,12 @@ func _mouse_button(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_RIGHT:
 			if event.pressed:
 				attack_target_pending = false
+				var cancelling_target := target_kind >= 0
+				target_kind = -1
 				if economy_view.is_placing():
 					economy_view.cancel_placement()
+				elif cancelling_target:
+					_show_selection()
 				else:
 					_issue_contextual(_screen_cell(event.position))
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
@@ -232,6 +262,13 @@ func _finish_pointer(event: InputEventMouseButton) -> void:
 	overlay.queue_redraw()
 	if economy_view.is_placing():
 		economy_view.submit_placement(_screen_cell(event.position))
+	elif target_kind >= 0:
+		var cell := _screen_cell(event.position)
+		if target_kind == Command.Kind.RALLY:
+			_issue_economy(Command.Kind.RALLY, &"", target_entity, cell)
+		else:
+			_issue(Command.Kind.MOVE, cell)
+		target_kind = -1
 	elif attack_target_pending:
 		var cell := _screen_cell(event.position)
 		if not _issue_battle_target(cell):
@@ -242,21 +279,29 @@ func _finish_pointer(event: InputEventMouseButton) -> void:
 
 
 func _key(event: InputEventKey) -> void:
-	var key := event.physical_keycode
-	if event.echo:
+	if event.echo or not event.pressed:
 		return
-	if not event.pressed:
-		pressed_keys.erase(key)
-		return
-	if event.meta_pressed or event.alt_pressed:
-		return
-	if key >= KEY_1 and key <= KEY_9:
-		var slot := key - KEY_0
-		if event.ctrl_pressed or event.shift_pressed:
-			selection.assign_group(slot)
-			status.text = "Control group %d saved" % slot
-			print("IRON_FRONT_ARENA_GROUP_SAVED=", slot, " units=", selection.selected.size())
+	var key: Key = Shortcuts.from_event(event).keycode
+	if key == KEY_ESCAPE and not event.alt_pressed and not event.ctrl_pressed and not event.meta_pressed:
+		if economy_view.is_placing():
+			economy_view.cancel_placement()
+		elif attack_target_pending or target_kind >= 0:
+			attack_target_pending = false
+			target_kind = -1
+			_show_selection()
 		else:
+			return
+		get_viewport().set_input_as_handled()
+		return
+	var context := Shortcuts.Context.MATCH if selection.selected.is_empty() else Shortcuts.Context.MATCH_SELECTION
+	for slot in range(1, 10):
+		if settings.matches_shortcut(Shortcuts.assign_group(slot), event, context):
+			selection.assign_group(slot)
+			_report_feedback("Control group %d saved" % slot)
+			print("IRON_FRONT_ARENA_GROUP_SAVED=", slot, " units=", selection.selected.size())
+			get_viewport().set_input_as_handled()
+			return
+		if settings.matches_shortcut(Shortcuts.recall_group(slot), event, context):
 			selection.recall_group(slot)
 			_show_selection()
 			var now := Time.get_ticks_msec()
@@ -264,30 +309,39 @@ func _key(event: InputEventKey) -> void:
 				_center_selection()
 			last_group = slot
 			last_group_msec = now
-		get_viewport().set_input_as_handled()
-		return
-	if event.ctrl_pressed or event.shift_pressed:
-		return
-	if dustline_basin and key == KEY_HOME:
-		_center_on_cell(Dustline.CAMERA_START)
-	elif key == KEY_ESCAPE and economy_view.is_placing():
-		economy_view.cancel_placement()
-	elif key == KEY_ESCAPE and attack_target_pending:
-		attack_target_pending = false
-		_show_selection()
-	elif key == KEY_A and not selection.selected.is_empty():
-		attack_target_pending = true
-		status.text = "Attack-move: click a destination"
-		print("IRON_FRONT_ARENA_ATTACK_ARMED")
-	elif key == KEY_S and not selection.selected.is_empty():
+			get_viewport().set_input_as_handled()
+			return
+	if match_hud != null and settings.matches_shortcut(Shortcuts.CENTER_BASE, event, context):
+		_center_on_cell(home_cell)
+	elif settings.matches_shortcut(Shortcuts.ATTACK_MOVE, event, context):
+		_arm_target(Command.Kind.ATTACK_MOVE, 0)
+	elif settings.matches_shortcut(Shortcuts.STOP, event, context):
 		_issue(Command.Kind.STOP)
-	elif key == KEY_H and not selection.selected.is_empty():
+	elif settings.matches_shortcut(Shortcuts.HOLD_POSITION, event, context):
 		_issue(Command.Kind.HOLD)
-	elif key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_LEFT, KEY_DOWN, KEY_RIGHT]:
-		pressed_keys[key] = true
+	elif match_hud != null and settings.matches_shortcut(Shortcuts.JUMP_TO_ALERT, event, context):
+		match_hud.jump_to_alert()
 	else:
+		for action in [Shortcuts.PAN_UP, Shortcuts.PAN_LEFT, Shortcuts.PAN_DOWN, Shortcuts.PAN_RIGHT]:
+			if settings.matches_shortcut(action, event, context):
+				pressed_keys[key] = action
+				get_viewport().set_input_as_handled()
+				return
 		return
 	get_viewport().set_input_as_handled()
+
+
+func _arm_target(kind: Command.Kind, entity: int) -> void:
+	economy_view.cancel_placement()
+	target_kind = -1
+	attack_target_pending = kind == Command.Kind.ATTACK_MOVE
+	if attack_target_pending:
+		_report_feedback("Attack-move: click a destination")
+		print("IRON_FRONT_ARENA_ATTACK_ARMED")
+	else:
+		target_kind = kind
+		target_entity = entity
+		_report_feedback("Rally: click a destination" if kind == Command.Kind.RALLY else "Move: click a destination")
 
 
 func _select_at(pointer: Vector2, toggle: bool) -> void:
@@ -313,7 +367,9 @@ func _select_at(pointer: Vector2, toggle: bool) -> void:
 func _show_selection() -> void:
 	for id in rings:
 		rings[id].visible = selection.selected.has(id)
-	status.text = "%d selected" % selection.selected.size()
+	_report_feedback("%d selected" % selection.selected.size())
+	if match_hud != null:
+		match_hud.set_selected(selection.selected)
 	print("IRON_FRONT_ARENA_SELECTED=", selection.selected.size())
 
 
@@ -376,16 +432,23 @@ func _show_result(command: Command, accepted: bool, reason: String) -> void:
 	if command.player_id != PLAYER:
 		return
 	if not accepted:
-		status.text = reason
+		_report_feedback(reason)
 		print("IRON_FRONT_ARENA_ORDER_REJECTED=", reason)
 		return
 	for id in command.units:
 		reported_arrival.erase(id)
-	var names := ["Move", "Attack-move", "Stop", "Hold", "Harvest", "Build queued", "Training queued", "Order cancelled", "Unload", "Attack unit", "Attack structure", "Repair"]
-	status.text = names[command.kind]
+	var names := ["Move", "Attack-move", "Stop", "Hold", "Harvest", "Build queued", "Training queued", "Order cancelled", "Unload", "Attack unit", "Attack structure", "Repair", "Rally set"]
+	var copy: String = names[command.kind]
 	if command.kind <= Command.Kind.HARVEST:
-		status.text += " · %d selected" % selection.selected.size()
+		copy += " · %d selected" % selection.selected.size()
+	_report_feedback(copy)
 	print("IRON_FRONT_ARENA_ORDER=", names[command.kind], " units=", command.units.size())
+
+
+func _report_feedback(copy: String) -> void:
+	status.text = copy
+	if match_hud != null:
+		match_hud.set_feedback(copy)
 
 
 func _on_unit_step(id: int, _previous: Vector2i, cell: Vector2i, _tick: int) -> void:
@@ -406,8 +469,15 @@ func _center_on_cell(cell: Vector2i) -> void:
 
 
 func _update_camera(delta: float) -> void:
-	var horizontal := int(pressed_keys.has(KEY_RIGHT) or pressed_keys.has(KEY_D)) - int(pressed_keys.has(KEY_LEFT) or pressed_keys.has(KEY_A))
-	var vertical := int(pressed_keys.has(KEY_DOWN) or pressed_keys.has(KEY_S)) - int(pressed_keys.has(KEY_UP) or pressed_keys.has(KEY_W))
+	var active := pressed_keys.values()
+	var horizontal := int(Shortcuts.PAN_RIGHT in active) - int(Shortcuts.PAN_LEFT in active)
+	var vertical := int(Shortcuts.PAN_DOWN in active) - int(Shortcuts.PAN_UP in active)
+	if match_hud != null and settings.edge_scroll and pointer_seen:
+		var pointer := get_viewport().get_mouse_position()
+		var area := get_viewport().get_visible_rect()
+		if area.has_point(pointer) and not match_hud.pointer_on_panel(pointer):
+			horizontal = clampi(horizontal + int(pointer.x > area.end.x - 7) - int(pointer.x < 7), -1, 1)
+			vertical = clampi(vertical + int(pointer.y > area.end.y - 7) - int(pointer.y < 7), -1, 1)
 	var right := Vector3(CAMERA_OFFSET.z, 0.0, -CAMERA_OFFSET.x).normalized()
 	var back := Vector3(CAMERA_OFFSET.x, 0.0, CAMERA_OFFSET.z).normalized()
 	camera_target += (right * horizontal + back * vertical).normalized() * CAMERA_SPEED * delta
@@ -415,8 +485,11 @@ func _update_camera(delta: float) -> void:
 	camera_target.x = clampf(camera_target.x, bounds.position.x, bounds.end.x - 1)
 	camera_target.z = clampf(camera_target.z, bounds.position.y, bounds.end.y - 1)
 	camera.look_at_from_position(camera_target + CAMERA_OFFSET, camera_target)
+	var camera_cell := Vector2i(roundi(camera_target.x), roundi(camera_target.z))
 	if overview != null:
-		overview.focus_at(Vector2i(roundi(camera_target.x), roundi(camera_target.z)))
+		overview.focus_at(camera_cell)
+	if match_hud != null:
+		match_hud.focus_map(camera_cell)
 
 
 func _screen_cell(screen: Vector2) -> Vector2i:
@@ -487,6 +560,8 @@ func _on_unit_destroyed(unit: Unit) -> void:
 	views.erase(unit.id)
 	rings.erase(unit.id)
 	reported_arrival.erase(unit.id)
+	if match_hud != null and unit.player_id == PLAYER:
+		match_hud.alert("Unit lost", unit.cell, 2)
 	var was_selected := selection.selected.has(unit.id)
 	selection.erase_unit(unit.id)
 	if was_selected:
@@ -569,6 +644,9 @@ func _build_overlay() -> void:
 	canvas.add_child(overlay)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if simulation.fog.tracks(PLAYER):
+		_install_match_hud(canvas, Dustline.NAME)
+		return
 
 	var header := PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -626,6 +704,56 @@ func _build_overlay() -> void:
 			print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
 		)
 	footer.add_child(help)
+
+
+func _install_match_hud(canvas: CanvasLayer, map_title: String) -> void:
+	match_hud = MatchHud.new()
+	match_hud.simulation = simulation
+	match_hud.player = PLAYER
+	match_hud.fog_texture = fog_texture
+	match_hud.settings = settings
+	match_hud.map_name = "%s · %s" % [map_title, Factions.NAMES[player_faction]]
+	match_hud.request_build.connect(func(kind: StringName) -> void:
+		target_kind = -1
+		attack_target_pending = false
+		economy_view.begin_placement(kind)
+	)
+	match_hud.request_order.connect(func(kind: Command.Kind, subject: StringName, entity: int) -> void:
+		if kind in [Command.Kind.STOP, Command.Kind.HOLD]:
+			target_kind = -1
+			attack_target_pending = false
+			_issue(kind)
+		else:
+			_issue_economy(kind, subject, entity, Vector2i.ZERO)
+	)
+	match_hud.request_target.connect(_arm_target)
+	match_hud.request_camera.connect(func(cell: Vector2i) -> void:
+		_center_on_cell(cell)
+		print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
+	)
+	match_hud.request_exit.connect(func() -> void:
+		get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn")
+	)
+	match_hud.settings_changed.connect(func() -> void: pressed_keys.clear())
+	economy_view.placement_feedback.connect(_report_feedback)
+	simulation.economy.cargo_delivered.connect(func(owner: int, unit_id: int, amount: int) -> void:
+		if owner == PLAYER and simulation.units.has(unit_id):
+			match_hud.alert("Flux delivered +%d" % amount, simulation.units[unit_id].cell, 0)
+	)
+	simulation.economy.structure_completed.connect(func(structure: Structure) -> void:
+		if structure.player_id == PLAYER:
+			match_hud.alert("Construction complete", structure.footprint.position, 1)
+	)
+	simulation.economy.structure_destroyed.connect(func(structure: Structure) -> void:
+		if structure.player_id == PLAYER:
+			match_hud.alert("Structure lost", structure.footprint.position, 2)
+	)
+	canvas.add_child(match_hud)
+
+
+func _exit_tree() -> void:
+	if status.get_parent() == null:
+		status.free()
 
 
 func _show_outcome(result: Outcome.State) -> void:

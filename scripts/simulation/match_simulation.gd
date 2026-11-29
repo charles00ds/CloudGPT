@@ -44,6 +44,7 @@ func _init(area: Rect2i, blocked_cells: Array[Vector2i], session_seed: int) -> v
 	seed = session_seed
 	rng.seed = seed
 	economy = Economy.new(grid, units, occupied, _spawn_trained, TICKS_PER_SECOND)
+	economy.rally_departure.connect(_send_to_rally)
 	fog = Fog.new(grid)
 	combat = Combat.new(grid, units, occupied, economy, fog, TICKS_PER_SECOND)
 
@@ -77,6 +78,10 @@ func add_unit(id: int, player: int, cell: Vector2i, kind: StringName = &"") -> b
 
 func _spawn_trained(player: int, cell: Vector2i, kind: StringName) -> bool:
 	return add_unit(_next_unit, player, cell, kind)
+
+
+func _send_to_rally(player: int, unit_id: int, destination: Vector2i) -> void:
+	enqueue(Command.new(player, [unit_id], Command.Kind.MOVE, destination, tick + 1))
 
 
 func enqueue(command: Command) -> void:
@@ -131,7 +136,7 @@ func placement_error(player: int, kind: StringName, cell: Vector2i) -> String:
 
 
 func _execute(command: Command) -> void:
-	if command.kind in [Command.Kind.HARVEST, Command.Kind.CONSTRUCT, Command.Kind.TRAIN, Command.Kind.CANCEL, Command.Kind.UNLOAD]:
+	if command.kind in [Command.Kind.HARVEST, Command.Kind.CONSTRUCT, Command.Kind.TRAIN, Command.Kind.CANCEL, Command.Kind.UNLOAD, Command.Kind.RALLY]:
 		var reason := ""
 		if command.kind == Command.Kind.CONSTRUCT:
 			reason = placement_error(command.player_id, command.definition, command.target)

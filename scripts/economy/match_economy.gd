@@ -23,6 +23,7 @@ signal structure_completed(structure: Structure)
 signal structure_cancelled(structure: Structure)
 signal structure_destroyed(structure: Structure)
 signal cargo_delivered(player_id: int, harvester_id: int, amount: int)
+signal rally_departure(player_id: int, unit_id: int, destination: Vector2i)
 
 var factions: Dictionary[int, StringName] = {}
 var credits: Dictionary[int, int] = {}
@@ -219,7 +220,22 @@ func execute(command: Command) -> String:
 			return _harvest(command.player_id, command.units, command.target)
 		Command.Kind.UNLOAD:
 			return _unload(command.player_id, command.units, command.entity_id)
+		Command.Kind.RALLY:
+			return _set_rally(command.player_id, command.entity_id, command.target)
 	return "Unknown economy order"
+
+
+func _set_rally(player_id: int, producer_id: int, cell: Vector2i) -> String:
+	var structure: Structure = structures.get(producer_id)
+	if structure == null or structure.player_id != player_id or not structure.ready or structure.kind not in [&"barracks", &"factory"]:
+		return "Choose an active friendly producer"
+	if not _grid.is_walkable(cell):
+		return "Choose a walkable rally point"
+	for exit_cell: Vector2i in _grid.perimeter(structure.footprint):
+		if not _grid.route(exit_cell, cell).is_empty():
+			structure.rally = cell
+			return ""
+	return "The producer cannot reach that rally point"
 
 
 func destroy_structure(id: int) -> void:
@@ -350,6 +366,8 @@ func _advance_production(structure: Structure, rate: int) -> void:
 		if _grid.is_walkable(cell) and not _occupied.has(cell) and _spawn.call(job.player_id, cell, job.subject):
 			structure.queue.pop_front()
 			jobs.erase(job.id)
+			if structure.rally is Vector2i and _occupied.has(cell):
+				rally_departure.emit(job.player_id, _occupied[cell], structure.rally)
 			return
 	job.blocked = true
 

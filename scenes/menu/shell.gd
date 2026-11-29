@@ -8,6 +8,8 @@ signal exit_match_requested
 const Kit = preload("res://scripts/ui/components/console_kit.gd")
 const Palette = preload("res://scenes/ui/theme/console_theme.gd")
 const MapVisual = preload("res://scenes/menu/tactical_map.gd")
+const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
+const SettingsPanel := preload("res://scenes/ui/hud/settings_panel.gd")
 const NAVIGATION: Array[String] = ["Operations", "Skirmish", "Tutorial", "Settings", "Credits"]
 const FACTIONS := ["Meridian Coalition", "Forge Directorate"]
 const MAPS := ["Dustline Basin", "Frozen Relay"]
@@ -17,7 +19,7 @@ const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 
 var configuration := {"faction": "Meridian Coalition", "map": "Dustline Basin",
 	"difficulty": "Normal", "seed": null}
-var preferences := {"ui_scale": 100, "reduced_motion": false}
+var preferences: IronFrontSettings
 var available_maps: PackedStringArray = MAPS
 var available_difficulties: PackedStringArray = DIFFICULTIES
 var match_ready := false
@@ -34,6 +36,7 @@ var transition: Tween
 
 
 func _ready() -> void:
+	preferences = Preferences.current(get_tree())
 	show_screen("Operations")
 
 
@@ -58,8 +61,8 @@ func show_screen(screen: String) -> void:
 		"Pause": _build_pause()
 		"Results": _build_results()
 		"UI gallery": _build_gallery()
-	_apply_scale(view, float(preferences["ui_scale"]) / 100.0)
-	if not preferences["reduced_motion"]:
+	_apply_scale(view, float(preferences.ui_scale) / 100.0)
+	if not preferences.reduced_motion:
 		content.modulate.a = 0.0
 		transition = create_tween()
 		transition.tween_property(content, "modulate:a", 1.0, 0.14)
@@ -254,28 +257,14 @@ func _build_tutorial() -> void:
 
 
 func _build_settings() -> void:
-	_heading("Settings", "Adjust interface size and motion for this session.")
-	content.add_child(Kit.label("Interface scale", 18))
-	var sizes := [85, 100, 115]
-	var scale_tabs := Kit.tabs(["85%", "100%", "115%"], sizes.find(preferences["ui_scale"]),
-		func(index: int) -> void:
-			preferences["ui_scale"] = sizes[index]
-			show_screen("Settings")
-			var replacement := content.get_node_or_null("ScaleChoices")
-			if replacement != null:
-				_restore_focus.call_deferred(replacement.get_child(index))
+	_heading("Settings", "Customize the command console and keyboard shortcuts.")
+	var controls := SettingsPanel.new()
+	controls.settings = preferences
+	content.add_child(controls)
+	first_focus = controls.first_focus
+	controls.preferences_changed.connect(func() -> void:
+		_apply_scale(view, float(preferences.ui_scale) / 100.0)
 	)
-	scale_tabs.name = "ScaleChoices"
-	content.add_child(scale_tabs)
-	first_focus = scale_tabs.get_child(sizes.find(preferences["ui_scale"]))
-	var motion := CheckButton.new()
-	motion.text = "Reduced motion"
-	motion.custom_minimum_size.y = 44
-	motion.button_pressed = preferences["reduced_motion"]
-	motion.toggled.connect(func(enabled: bool) -> void:
-		preferences["reduced_motion"] = enabled
-	)
-	content.add_child(motion)
 	_add_back(settings_return)
 
 
@@ -404,7 +393,9 @@ func _open_foundation() -> void:
 
 func _apply_scale(node: Node, factor: float) -> void:
 	if node is Control and (node is Label or node is BaseButton or node is LineEdit):
-		var size_before: int = node.get_theme_font_size(&"font_size")
+		if not node.has_meta(&"base_font_size"):
+			node.set_meta(&"base_font_size", node.get_theme_font_size(&"font_size"))
+		var size_before: int = node.get_meta(&"base_font_size")
 		node.add_theme_font_size_override(&"font_size", roundi(size_before * factor))
 	for child in node.get_children():
 		_apply_scale(child, factor)
