@@ -16,7 +16,7 @@ The Linux executor exposed no GPU device nodes, and its Unix stream socket probe
 
 Packaged version `v0.1.0-rc.1` from the exact integrated source commit `44dacf3884f40a0e8887dee0e69ecfa4152a2b2b` with Godot 4.7.2 and the matching single-threaded Web template. The 12,095,752-byte archive has SHA-256 `87ad528f643e1683f9c411cb4c1abbd1aa643c8629b91b8e4794daec2864b078`. The detached archive digest, ZIP integrity, extracted file digests, and embedded source metadata all verified.
 
-The extracted archive passed the original scanner and keyboard smoke, the semantic browser control suite, and the full field training journey through results, skirmish setup and return to Operations. Chrome for Testing 151.0.7922.34 headless shell ran these checks against loopback HTTPS and received `application/wasm`. Preserve this exact tested ZIP. A fresh Godot export of the same source can produce different package bytes.
+The extracted archive passed the original scanner and keyboard smoke, the semantic browser control suite, and the full field training journey through results, skirmish setup and return to Operations. A full Dustline Basin match also passed harvesting, construction, training, attack, defeat and rematch. Chrome for Testing 151.0.7922.34 headless shell ran these checks against loopback HTTPS and received `application/wasm`. Preserve this exact tested ZIP. A fresh Godot export of the same source can produce different package bytes.
 
 This artifact is a QA candidate. The target desktop browser matrix and hardware measurements remain pending, and no production host was published. See the [packaging guide](../release/packaging.md) for checksum and local serving commands.
 
