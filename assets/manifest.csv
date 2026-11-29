@@ -42,3 +42,13 @@ assets/effects/muzzle_flash.glb,,CloudGPT project,Original project asset,Generat
 assets/effects/impact.glb,,CloudGPT project,Original project asset,Generated with art_source/blender/faction_kits/build_kits.py; source art_source/blender/faction_kits/frontier_kit.blend,IRON FRONT frontier impact
 assets/effects/smoke.glb,,CloudGPT project,Original project asset,Generated with art_source/blender/faction_kits/build_kits.py; source art_source/blender/faction_kits/frontier_kit.blend,IRON FRONT frontier smoke
 assets/effects/explosion.glb,,CloudGPT project,Original project asset,Generated with art_source/blender/faction_kits/build_kits.py; source art_source/blender/faction_kits/frontier_kit.blend,IRON FRONT frontier explosion
+assets/audio/combat_impact.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT combat impact
+assets/audio/combat_pulse.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT combat pulse
+assets/audio/construction_complete.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT construction complete
+assets/audio/dustline_ambience.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT dustline ambience
+assets/audio/flux_delivered.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT flux delivered
+assets/audio/frozen_relay_ambience.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT frozen relay ambience
+assets/audio/ui_alert.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT ui alert
+assets/audio/ui_cancel.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT ui cancel
+assets/audio/ui_confirm.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT ui confirm
+assets/audio/unit_ready.ogg,,CloudGPT project,Original project asset,Original waveform synthesis with art_source/audio/build_audio.py; encoded as Ogg Vorbis,IRON FRONT unit ready
