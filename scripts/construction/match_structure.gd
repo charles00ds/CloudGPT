@@ -5,6 +5,7 @@ var player_id: int
 var kind: StringName
 var footprint: Rect2i
 var hp: int
+var action_tick := 0
 var ready: bool
 var queue: Array[int] = []
 

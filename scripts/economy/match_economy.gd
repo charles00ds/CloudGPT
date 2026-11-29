@@ -1,6 +1,8 @@
 extends RefCounted
 ## Authoritative economy state operated by MatchSimulation's fixed tick.
 
+const Factions := preload("res://data/factions/match_factions.gd")
+const Profile := preload("res://data/units/slice/combat_profile.gd")
 const Catalog := preload("res://data/buildings/match_catalog.gd")
 const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
@@ -22,6 +24,7 @@ signal structure_cancelled(structure: Structure)
 signal structure_destroyed(structure: Structure)
 signal cargo_delivered(player_id: int, harvester_id: int, amount: int)
 
+var factions: Dictionary[int, StringName] = {}
 var credits: Dictionary[int, int] = {}
 var structures: Dictionary[int, Structure] = {}
 var deposits: Dictionary[Vector2i, int] = {}
@@ -46,12 +49,14 @@ func _init(grid: Grid, units: Dictionary[int, Unit], occupied: Dictionary[Vector
 	_tick_rate = tick_rate
 
 
-func start_player(player_id: int, headquarters: Vector2i) -> bool:
-	if player_id <= 0 or credits.has(player_id):
+func start_player(player_id: int, headquarters: Vector2i, side: StringName = Factions.MERIDIAN) -> bool:
+	if player_id <= 0 or credits.has(player_id) or not Factions.NAMES.has(side):
 		return false
 	credits[player_id] = STARTING_CREDITS
+	factions[player_id] = side
 	if not add_ready_structure(player_id, &"command_center", headquarters):
 		credits.erase(player_id)
+		factions.erase(player_id)
 		return false
 	return true
 
@@ -78,6 +83,15 @@ func add_deposit(cell: Vector2i, amount: int) -> bool:
 
 func balance(player_id: int) -> int:
 	return credits.get(player_id, 0)
+
+
+func faction(player_id: int) -> StringName:
+	return factions.get(player_id, Factions.MERIDIAN)
+
+
+func has_power(player_id: int) -> bool:
+	var capacity := power(player_id)
+	return capacity.x >= capacity.y
 
 
 func power(player_id: int) -> Vector2i:
@@ -134,6 +148,11 @@ func training_error(player_id: int, structure_id: int, kind: StringName) -> Stri
 	if not credits.has(player_id) or not Catalog.UNITS.has(kind):
 		return "Unknown production order"
 	var data: Dictionary = Catalog.UNITS[kind]
+	if not Profile.available_to(kind, faction(player_id)):
+		return "%s only" % Factions.NAMES[data.faction]
+	for required: StringName in data.get("requires", []):
+		if producer(player_id, required) == 0:
+			return "Requires %s" % Catalog.BUILDINGS[required].name
 	if not structures.has(structure_id):
 		return "Requires %s" % Catalog.BUILDINGS[data.producer].name
 	var structure := structures[structure_id]
@@ -158,7 +177,7 @@ func producer(player_id: int, kind: StringName) -> int:
 
 
 func training_site(player_id: int, unit_kind: StringName) -> int:
-	if not Catalog.UNITS.has(unit_kind):
+	if not Profile.available_to(unit_kind, faction(player_id)):
 		return 0
 	var producer_kind: StringName = Catalog.UNITS[unit_kind].producer
 	var fallback := 0
@@ -283,7 +302,7 @@ func _train(player_id: int, structure_id: int, kind: StringName) -> String:
 	if not reason.is_empty():
 		return reason
 	var data: Dictionary = Catalog.UNITS[kind]
-	var job := _pay_for(player_id, kind, location, data.cost, data.seconds, false)
+	var job := _pay_for(player_id, kind, location, data.cost, data.build_seconds, false)
 	structures[location].queue.append(job.id)
 	return ""
 

@@ -5,6 +5,7 @@ const Profile := preload("res://data/units/slice/combat_profile.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Structure := preload("res://scripts/construction/match_structure.gd")
+const Fog := preload("res://scripts/fog/match_fog.gd")
 const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Economy := preload("res://scripts/economy/match_economy.gd")
 const Buildings := preload("res://data/buildings/match_catalog.gd")
@@ -30,14 +31,16 @@ var _grid: Grid
 var _units: Dictionary[int, Unit]
 var _occupied: Dictionary[Vector2i, int]
 var _economy: Economy
+var _fog: Fog
 var _tick_rate: int
 
 
-func _init(grid: Grid, units: Dictionary[int, Unit], occupied: Dictionary[Vector2i, int], economy: Economy, tick_rate: int) -> void:
+func _init(grid: Grid, units: Dictionary[int, Unit], occupied: Dictionary[Vector2i, int], economy: Economy, fog: Fog, tick_rate: int) -> void:
 	_grid = grid
 	_units = units
 	_occupied = occupied
 	_economy = economy
+	_fog = fog
 	_tick_rate = tick_rate
 
 
@@ -54,6 +57,8 @@ func issue(command: Command) -> String:
 			return "Structure is already at full health"
 	elif entity.player_id == command.player_id:
 		return "Select an enemy target"
+	elif not _visible(command.player_id, entity):
+		return "Target is outside friendly sight"
 	for id in command.units:
 		var unit := _units[id]
 		if repair_order and unit.kind != &"engineer":
@@ -75,7 +80,7 @@ func is_engaged(unit: Unit) -> bool:
 	if unit.order != Command.Kind.ATTACK_MOVE:
 		return false
 	var profile: Dictionary = Profile.UNITS.get(unit.kind, {})
-	return profile.has("damage") and _acquire(unit, int(profile.range)) != null
+	return profile.has("damage") and _acquire(unit.player_id, unit.cell, int(profile.range), int(profile.get("minimum_range", 0))) != null
 
 
 func advance(tick: int) -> void:
@@ -83,6 +88,20 @@ func advance(tick: int) -> void:
 	var repairs: Array[Action] = []
 	for id in _units:
 		_plan(_units[id], tick, shots, repairs)
+	var powered: Dictionary[int, bool] = {}
+	for structure in _economy.structures.values():
+		if structure.kind != &"guard_turret" or not structure.ready or tick < structure.action_tick:
+			continue
+		if not powered.has(structure.player_id):
+			powered[structure.player_id] = _economy.has_power(structure.player_id)
+		if not powered[structure.player_id]:
+			continue
+		var origin: Vector2i = structure.footprint.position
+		var profile := Profile.GUARD_TURRET
+		var target := _acquire(structure.player_id, origin, profile.range, 0)
+		if target != null:
+			_queue_shot(origin, target, profile, shots)
+			structure.action_tick = tick + roundi(profile.seconds * _tick_rate)
 	for action in repairs:
 		_repair(action)
 	for action in shots:
@@ -99,25 +118,30 @@ func _plan(unit: Unit, tick: int, shots: Array[Action], repairs: Array[Action]) 
 	if not profile.has("damage"):
 		return
 	var attack_range: int = profile.range
+	var minimum: int = profile.get("minimum_range", 0)
 	var target: RefCounted
 	if unit.order in [Command.Kind.ATTACK_UNIT, Command.Kind.ATTACK_STRUCTURE]:
 		target = _units.get(unit.target_id) if unit.order == Command.Kind.ATTACK_UNIT else _economy.structures.get(unit.target_id)
-		if target == null:
+		if target == null or not _visible(unit.player_id, target):
 			_stop(unit)
 			return
-		if not _can_reach(unit.cell, target, attack_range):
-			_pursue(unit, target, attack_range, tick)
+		if not _can_reach(unit.cell, target, attack_range, minimum):
+			_pursue(unit, target, attack_range, tick, minimum)
 			return
 		unit.path.clear()
 		unit.goal = unit.cell
 	else:
-		target = _acquire(unit, attack_range)
+		target = _acquire(unit.player_id, unit.cell, attack_range, minimum)
 	if target == null or tick < unit.action_tick:
 		return
+	_queue_shot(unit.cell, target, profile, shots)
+	unit.action_tick = tick + roundi(float(profile.seconds) * _tick_rate)
+
+
+func _queue_shot(origin: Vector2i, target: RefCounted, profile: Dictionary, shots: Array[Action]) -> void:
 	var armor: Profile.Armor = Profile.Armor.STRUCTURE if target is Structure else Profile.UNITS.get(target.kind, {}).get("armor", Profile.Armor.INFANTRY)
 	var magnitude := Profile.damage(int(profile.damage), profile.weapon, armor)
-	shots.append(Action.new(unit.cell, target, magnitude))
-	unit.action_tick = tick + roundi(float(profile.seconds) * _tick_rate)
+	shots.append(Action.new(origin, target, magnitude))
 
 
 func _plan_repair(unit: Unit, tick: int, repairs: Array[Action]) -> void:
@@ -135,25 +159,31 @@ func _plan_repair(unit: Unit, tick: int, repairs: Array[Action]) -> void:
 		unit.action_tick = tick + roundi(Profile.REPAIR_INTERVAL * _tick_rate)
 
 
-func _acquire(unit: Unit, attack_range: int) -> RefCounted:
+func _visible(player: int, target: RefCounted) -> bool:
+	if target is Unit:
+		return _fog.is_visible(player, target.cell)
+	return _fog.area_visible(player, target.footprint)
+
+
+func _acquire(player: int, origin: Vector2i, attack_range: int, minimum: int) -> RefCounted:
 	var closest: RefCounted
 	var distance := attack_range * attack_range + 1
 	for other in _units.values():
-		if other.player_id != unit.player_id and Profile.UNITS.has(other.kind):
-			var candidate := unit.cell.distance_squared_to(other.cell)
-			if candidate < distance and _can_reach(unit.cell, other, attack_range):
+		if other.player_id != player and Profile.UNITS.has(other.kind):
+			var candidate := origin.distance_squared_to(other.cell)
+			if candidate < distance and _can_reach(origin, other, attack_range, minimum) and _visible(player, other):
 				closest = other
 				distance = candidate
 	for structure in _economy.structures.values():
-		if structure.player_id != unit.player_id:
-			var candidate := unit.cell.distance_squared_to(_target_cell(unit.cell, structure))
-			if candidate < distance and _can_reach(unit.cell, structure, attack_range):
+		if structure.player_id != player:
+			var candidate := origin.distance_squared_to(_target_cell(origin, structure))
+			if candidate < distance and _can_reach(origin, structure, attack_range, minimum) and _visible(player, structure):
 				closest = structure
 				distance = candidate
 	return closest
 
 
-func _pursue(unit: Unit, target: RefCounted, attack_range: int, tick: int) -> void:
+func _pursue(unit: Unit, target: RefCounted, attack_range: int, tick: int, minimum: int = 0) -> void:
 	if tick < unit.pursuit_tick:
 		return
 	unit.pursuit_tick = tick + PURSUIT_INTERVAL
@@ -162,7 +192,7 @@ func _pursue(unit: Unit, target: RefCounted, attack_range: int, tick: int) -> vo
 	for candidate in _grid.formation_cells(center, attack_range + 1):
 		if _occupied.has(candidate) and candidate != unit.cell:
 			continue
-		if not _can_reach(candidate, target, attack_range):
+		if not _can_reach(candidate, target, attack_range, minimum):
 			continue
 		# Cardinal distance is the lower bound of an A* route.
 		var delta := (candidate - unit.cell).abs()
@@ -180,18 +210,10 @@ func _pursue(unit: Unit, target: RefCounted, attack_range: int, tick: int) -> vo
 		unit.path.assign(best)
 
 
-func _can_reach(from: Vector2i, target: RefCounted, attack_range: int) -> bool:
+func _can_reach(from: Vector2i, target: RefCounted, attack_range: int, minimum: int = 0) -> bool:
 	var to := _target_cell(from, target)
-	var difference := to - from
-	if difference.length_squared() > attack_range * attack_range:
-		return false
-	# Sample the grid line and stop at terrain; the target footprint is the endpoint.
-	var samples := maxi(absi(difference.x), absi(difference.y))
-	for index in range(1, samples):
-		var cell := Vector2(Vector2(from).lerp(Vector2(to), float(index) / samples)).round()
-		if _grid.terrain.has(Vector2i(cell)):
-			return false
-	return true
+	var distance := from.distance_squared_to(to)
+	return distance <= attack_range * attack_range and distance >= minimum * minimum and _grid.has_line_of_sight(from, to)
 
 
 func _target_cell(from: Vector2i, target: RefCounted) -> Vector2i:
