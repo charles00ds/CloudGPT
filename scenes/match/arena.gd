@@ -652,8 +652,8 @@ func _build_overlay() -> void:
 	canvas.add_child(overlay)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if simulation.fog.tracks(PLAYER):
-		_install_match_hud(canvas, Dustline.NAME)
+	if battlefield != null and simulation.fog.tracks(PLAYER):
+		_install_match_hud(canvas)
 		return
 
 	var header := PanelContainer.new()
@@ -708,22 +708,25 @@ func _build_overlay() -> void:
 		overview.offset_right = 172.0
 		overview.offset_top = -249.0
 		overview.offset_bottom = -68.0
-		overview.sector_selected.connect(func(cell: Vector2i) -> void:
-			_center_on_cell(cell)
-			print("IRON_FRONT_BATTLEFIELD_CAMERA=", cell)
-			if battlefield_id == Battlefield.DUSTLINE:
-				print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
-		)
+		overview.sector_selected.connect(_jump_to_battlefield_sector)
 	footer.add_child(help)
 
 
-func _install_match_hud(canvas: CanvasLayer, map_title: String) -> void:
+func _jump_to_battlefield_sector(cell: Vector2i) -> void:
+	_center_on_cell(cell)
+	print("IRON_FRONT_BATTLEFIELD_CAMERA=", cell)
+	if battlefield_id == Battlefield.DUSTLINE:
+		print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
+
+
+func _install_match_hud(canvas: CanvasLayer) -> void:
 	match_hud = MatchHud.new()
 	match_hud.simulation = simulation
 	match_hud.player = PLAYER
 	match_hud.fog_texture = fog_texture
 	match_hud.settings = settings
-	match_hud.map_name = "%s · %s" % [map_title, Factions.NAMES[player_faction]]
+	match_hud.map_name = "%s · %s" % [battlefield.name, Factions.NAMES[player_faction]]
+	match_hud.map_metadata = battlefield.overview
 	match_hud.request_build.connect(func(kind: StringName) -> void:
 		target_kind = -1
 		attack_target_pending = false
@@ -738,10 +741,7 @@ func _install_match_hud(canvas: CanvasLayer, map_title: String) -> void:
 			_issue_economy(kind, subject, entity, Vector2i.ZERO)
 	)
 	match_hud.request_target.connect(_arm_target)
-	match_hud.request_camera.connect(func(cell: Vector2i) -> void:
-		_center_on_cell(cell)
-		print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
-	)
+	match_hud.request_camera.connect(_jump_to_battlefield_sector)
 	match_hud.request_exit.connect(func() -> void:
 		get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn")
 	)

@@ -9,6 +9,7 @@ signal sector_selected(cell: Vector2i)
 var simulation: Simulation
 var fog_texture: FogTexture
 var player := 1
+var map_metadata: Dictionary
 var camera_cell: Vector2i
 var _terrain: ImageTexture
 var _seen_flux: Dictionary[Vector2i, bool] = {}
@@ -23,11 +24,22 @@ func _ready() -> void:
 	focus_exited.connect(queue_redraw)
 	var bounds := simulation.grid.bounds
 	var image := Image.create_empty(bounds.size.x, bounds.size.y, false, Image.FORMAT_RGB8)
-	image.fill(Color("#515957"))
+	image.fill(map_metadata.get("background", Color("#515957")))
+	var ruin_color: Color = map_metadata.get("ruin_color", Color("#273740"))
 	for cell in simulation.grid.terrain:
 		var position := cell - bounds.position
-		image.set_pixel(position.x, position.y, Color("#273740"))
+		image.set_pixel(position.x, position.y, ruin_color)
+	_paint_regions(image, bounds.position, map_metadata.get("lanes", []), map_metadata.get("lane_color", Color("#92765b")))
+	_paint_regions(image, bounds.position, map_metadata.get("ruins", []), ruin_color)
 	_terrain = ImageTexture.create_from_image(image)
+
+
+func _paint_regions(image: Image, origin: Vector2i, regions: Array, color: Color) -> void:
+	var image_bounds := Rect2i(Vector2i.ZERO, image.get_size())
+	for region: Rect2i in regions:
+		var pixels := Rect2i(region.position - origin, region.size).intersection(image_bounds)
+		if pixels.has_area():
+			image.fill_rect(pixels, color)
 
 
 func focus_at(cell: Vector2i) -> void:
