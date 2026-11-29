@@ -135,9 +135,18 @@ def main():
             with expect("IRON_FRONT_MATCH_PAUSED=true"):
                 page.keyboard.press("Escape")
             save("skirmish-pause")
-            page.mouse.click(576, 389)  # Return to operations
-            with expect("IRON_FRONT_CONSOLE_SCREEN=Operations"):
-                page.mouse.click(646, 381)  # Confirm
+            if args.semantic_results:
+                page.keyboard.press("F8")
+                check(panel.get_by_role("heading", name="Match paused")).to_be_focused()
+                panel.get_by_role("button", name="Return to operations").press("Enter")
+                check(panel.get_by_role("heading", name="Leave this match?")).to_be_focused()
+                with expect("IRON_FRONT_CONSOLE_SCREEN=Operations"):
+                    panel.get_by_role("button", name="Confirm").press("Enter")
+                check(panel.get_by_role("heading", name="Operations")).to_be_focused()
+            else:
+                page.mouse.click(576, 389)  # Return to operations
+                with expect("IRON_FRONT_CONSOLE_SCREEN=Operations"):
+                    page.mouse.click(646, 381)  # Confirm
             save("returned")
             assert not errors, errors
         except Exception:
