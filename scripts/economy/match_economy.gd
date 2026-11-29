@@ -19,6 +19,7 @@ const UNLOAD_SECONDS: int = 2
 signal structure_added(structure: Structure)
 signal structure_completed(structure: Structure)
 signal structure_cancelled(structure: Structure)
+signal structure_destroyed(structure: Structure)
 signal cargo_delivered(player_id: int, harvester_id: int, amount: int)
 
 var credits: Dictionary[int, int] = {}
@@ -200,6 +201,24 @@ func execute(command: Command) -> String:
 		Command.Kind.UNLOAD:
 			return _unload(command.player_id, command.units, command.entity_id)
 	return "Unknown economy order"
+
+
+func destroy_structure(id: int) -> void:
+	var structure: Structure = structures.get(id)
+	if structure == null:
+		return
+	for order in structure.queue:
+		jobs.erase(order)
+	if not structure.ready:
+		var queue: Array = construction_queues.get(structure.player_id, [])
+		for order in queue:
+			if jobs[order].structure_id == id:
+				queue.erase(order)
+				jobs.erase(order)
+				break
+	structures.erase(id)
+	_grid.occupy_footprint(structure.footprint, false)
+	structure_destroyed.emit(structure)
 
 
 func interrupt_harvest(id: int) -> void:

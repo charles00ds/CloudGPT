@@ -9,6 +9,10 @@ var path: Array[Vector2i] = []
 var order: int
 var kind: StringName
 var step_ticks: int
+var hp: int
+var target_id: int = 0
+var action_tick: int = 0
+var pursuit_tick: int = 0
 var flux_cargo: int = 0
 var ready_tick: int = 0
 var step_tick: int = 0
