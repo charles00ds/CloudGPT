@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--chromium")
     parser.add_argument("--self-signed", action="store_true")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--result-timeout", type=int, default=360,
+                        help="Seconds allowed for the tactical opponent to finish the match.")
     args = parser.parse_args()
 
     with sync_playwright() as playwright:
@@ -92,7 +94,7 @@ def main():
             screenshot("dustline-economy")
 
             with page.expect_console_message(
-                lambda event: event.text.startswith("IRON_FRONT_SKIRMISH_RESULT="), timeout=175_000
+                lambda event: event.text.startswith("IRON_FRONT_SKIRMISH_RESULT="), timeout=args.result_timeout * 1000
             ) as end:
                 with page.expect_console_message(
                     lambda event: event.text.startswith("IRON_FRONT_ARENA_SELECTED=")
