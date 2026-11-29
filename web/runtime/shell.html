@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>$GODOT_PROJECT_NAME</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: #07111c; color: #f4f8fa; font: 1rem/1.5 system-ui, sans-serif; }
+    canvas { display: block; background: #07111c; outline: none; touch-action: none; }
+    #loading { position: absolute; inset: 0; display: grid; place-items: center; padding: 1.5rem; }
+    #loading[hidden], [hidden] { display: none; }
+    .panel { width: min(100%, 30rem); padding: clamp(1rem, 5vw, 2.5rem); background: #102538;
+      border: 1px solid #548397; border-radius: .5rem; }
+    h1 { margin: 0 0 .5rem; font-size: clamp(1.75rem, 5vw, 2.5rem); letter-spacing: .08em; }
+    #message { margin: 0 0 1rem; }
+    progress { width: 100%; height: .8rem; accent-color: #72e2e4; }
+    button { min-height: 2.75rem; padding: .4rem 1rem; color: #082027; background: #72e2e4;
+      border: 0; border-radius: .25rem; font: 700 1rem system-ui, sans-serif; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+  </style>
+  $GODOT_HEAD_INCLUDE
+</head>
+<body>
+  <canvas id="canvas" aria-label="IRON FRONT game">
+    Your browser does not support the canvas required to display IRON FRONT.
+  </canvas>
+  <div id="loading">
+    <section class="panel" aria-labelledby="title">
+      <h1 id="title">IRON FRONT</h1>
+      <p id="message" role="status">Downloading game files…</p>
+      <progress id="progress" aria-label="Game download progress"></progress>
+      <button id="retry" type="button" hidden>Retry loading</button>
+      <noscript>Enable JavaScript to play IRON FRONT.</noscript>
+    </section>
+  </div>
+  <script src="$GODOT_URL"></script>
+  <script>
+    const config = $GODOT_CONFIG;
+    const canvas = document.getElementById("canvas");
+    const overlay = document.getElementById("loading");
+    const message = document.getElementById("message");
+    const progress = document.getElementById("progress");
+    const retry = document.getElementById("retry");
+    let interrupted = false;
+
+    function showRecovery(text, action) {
+      interrupted = true;
+      overlay.hidden = false;
+      progress.hidden = true;
+      retry.hidden = false;
+      message.textContent = text;
+      retry.textContent = action;
+      retry.focus();
+    }
+
+    retry.addEventListener("click", () => location.reload());
+    canvas.addEventListener("webglcontextlost", event => {
+      event.preventDefault();
+      showRecovery("The browser stopped drawing the game. Reload to recover. Your current match will restart.",
+        "Reload game");
+    });
+
+    if (typeof Engine === "undefined") {
+      showRecovery("The game loader could not be downloaded. Check your connection and retry.", "Retry loading");
+    } else {
+      const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
+      if (missing.length > 0) {
+        showRecovery("This browser cannot start the game. Check that WebGL 2 is enabled and use a supported browser.",
+          "Retry loading");
+      } else {
+        const engine = new Engine(config);
+        engine.startGame({
+          onProgress(current, total) {
+            if (interrupted || total <= 0) return;
+            progress.max = total;
+            progress.value = current;
+            message.textContent = current < total
+              ? "Downloading game files… " + Math.min(100, Math.floor(current * 100 / total)) + "%"
+              : "Starting the battlefield…";
+          }
+        }).then(() => {
+          if (!interrupted) overlay.hidden = true;
+        }).catch(error => {
+          console.error(error);
+          showRecovery("The game could not finish loading. Check your connection and retry.", "Retry loading");
+        });
+      }
+    }
+  </script>
+</body>
+</html>
