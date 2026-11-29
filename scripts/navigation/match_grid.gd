@@ -3,6 +3,7 @@ extends RefCounted
 
 var bounds: Rect2i
 var terrain: Dictionary[Vector2i, bool] = {}
+var structures: Dictionary[Vector2i, bool] = {}
 var _astar := AStarGrid2D.new()
 
 
@@ -20,7 +21,31 @@ func _init(area: Rect2i, blocked_cells: Array[Vector2i]) -> void:
 
 
 func is_walkable(cell: Vector2i) -> bool:
-	return bounds.has_point(cell) and not terrain.has(cell)
+	return bounds.has_point(cell) and not terrain.has(cell) and not structures.has(cell)
+
+
+func occupy_footprint(area: Rect2i, should_block: bool) -> void:
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var cell := Vector2i(x, y)
+			if not bounds.has_point(cell):
+				continue
+			if should_block:
+				structures[cell] = true
+			else:
+				structures.erase(cell)
+			_astar.set_point_solid(cell, should_block or terrain.has(cell))
+
+
+func perimeter(area: Rect2i) -> Array[Vector2i]:
+	var candidates: Array[Vector2i] = []
+	for x in range(area.position.x, area.end.x):
+		candidates.append(Vector2i(x, area.position.y - 1))
+		candidates.append(Vector2i(x, area.end.y))
+	for y in range(area.position.y, area.end.y):
+		candidates.append(Vector2i(area.position.x - 1, y))
+		candidates.append(Vector2i(area.end.x, y))
+	return candidates
 
 
 func route(start: Vector2i, goal: Vector2i, occupied: Dictionary[Vector2i, int] = {}) -> Array[Vector2i]:
