@@ -1,8 +1,10 @@
 extends Node3D
 
+const Audio := preload("res://scripts/audio/session_audio.gd")
 const Factions := preload("res://data/factions/match_factions.gd")
 const Battlefield := preload("res://scenes/match/battlefield.gd")
 const Opponent := preload("res://scripts/ai/skirmish_opponent.gd")
+const ConsoleRoute := preload("res://scenes/menu/console_route.gd")
 
 @onready var animation: AnimationPlayer = %Relay.get_node_or_null("AnimationPlayer")
 @onready var action: Button = %ScanButton
@@ -61,24 +63,8 @@ func _make_tone() -> AudioStreamWAV:
 
 
 func _open_console() -> void:
-	var tree := get_tree()
-	var console := load("res://scenes/menu/shell.tscn") as PackedScene
-	var shell := console.instantiate()
-	shell.set_match_available(true)
-	shell.start_requested.connect(_start_skirmish.bind(shell))
-	tree.root.add_child(shell)
-	tree.current_scene = shell
-	queue_free()
-
-
-static func _start_skirmish(configuration: Dictionary, shell: Node) -> void:
-	var faction: StringName = Factions.NAMES.find_key(configuration["faction"])
-	var tree := shell.get_tree()
-	tree.set_meta(&"skirmish_faction", faction)
-	tree.set_meta(&"skirmish_difficulty", Opponent.difficulty_for(configuration["difficulty"]))
-	var seed: int = randi() if configuration.get("seed") == null else configuration["seed"]
-	tree.set_meta(&"skirmish_seed", seed)
-	tree.change_scene_to_file(Battlefield.scene_for(configuration["map"]))
+	Audio.current(get_tree()).interface_cue(&"confirm")
+	ConsoleRoute.open(get_tree())
 
 
 func _start_dustline() -> void:
