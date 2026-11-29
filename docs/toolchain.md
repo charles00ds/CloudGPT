@@ -35,7 +35,7 @@ The preview server also supports `--cert CERT --key KEY` for loopback HTTPS. Run
 
 ### Verify the export before publishing
 
-From the repository root, install the pinned Godot Web export template, OpenSSL, and Playwright with Chromium. Then run the same gate used by the GitHub Actions workflow:
+From the repository root, install the pinned Godot Web export template, OpenSSL, and Playwright with Chromium. Then run the verification gate:
 
 ```sh
 python3 -m pip install playwright==1.61.0
@@ -45,11 +45,9 @@ bash web/ci/check-web.sh
 
 The gate validates the asset manifest, imports the project, checks the headless game scene, exports the browser build to `build/web`, and runs the browser smoke at a temporary loopback HTTPS address. The gameplay screenshot is written to `build/foundation-smoke.png`. Set `CHROMIUM_BIN` to use an existing Chromium executable, or `GODOT_BIN` and `PYTHON_BIN` for a tool location outside `PATH`.
 
-### GitHub Actions and Pages
+### Static HTTPS hosting
 
-The workflow template is at `web/ci/web-foundation.yml`. A repository credential with workflow write permission can install it as `.github/workflows/web-foundation.yml`. The workflow publishes `iron-front-web` and the smoke screenshot as GitHub Actions artifacts. It deploys the verified export when GitHub Pages uses **GitHub Actions** as its source and the repository variable `IRON_FRONT_PAGES` is set to `true`.
-
-For another static host, upload the contents of `build/web` together, preserve the generated filenames, and require HTTPS with `.wasm` served as `application/wasm`. Confirm the hosted export after deployment:
+Upload the contents of `build/web` together, preserve the generated filenames, and require HTTPS with `.wasm` served as `application/wasm`. Confirm the hosted export after deployment:
 
 ```sh
 python3 web/serve/smoke.py '<deployed-https-url>'
