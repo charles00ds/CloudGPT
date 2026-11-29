@@ -156,6 +156,30 @@ func producer(player_id: int, kind: StringName) -> int:
 	return 0
 
 
+func training_site(player_id: int, unit_kind: StringName) -> int:
+	if not Catalog.UNITS.has(unit_kind):
+		return 0
+	var producer_kind: StringName = Catalog.UNITS[unit_kind].producer
+	var fallback := 0
+	var best := 0
+	var shortest := 0
+	for structure in structures.values():
+		if structure.player_id != player_id or structure.kind != producer_kind or not structure.ready:
+			continue
+		if fallback == 0:
+			fallback = structure.id
+		if not structure.queue.is_empty() and jobs[structure.queue.front()].blocked:
+			continue
+		var remaining := 0
+		for id in structure.queue:
+			var job := jobs[id]
+			remaining += job.work_needed - job.work_done
+		if best == 0 or remaining < shortest:
+			best = structure.id
+			shortest = remaining
+	return fallback if best == 0 else best
+
+
 func structure_at(cell: Vector2i) -> int:
 	for structure in structures.values():
 		if structure.footprint.has_point(cell):
@@ -235,12 +259,13 @@ func _construct(player_id: int, kind: StringName, cell: Vector2i) -> String:
 
 
 func _train(player_id: int, structure_id: int, kind: StringName) -> String:
-	var reason := training_error(player_id, structure_id, kind)
+	var location := training_site(player_id, kind) if structure_id == 0 else structure_id
+	var reason := training_error(player_id, location, kind)
 	if not reason.is_empty():
 		return reason
 	var data: Dictionary = Catalog.UNITS[kind]
-	var job := _pay_for(player_id, kind, structure_id, data.cost, data.seconds, false)
-	structures[structure_id].queue.append(job.id)
+	var job := _pay_for(player_id, kind, location, data.cost, data.seconds, false)
+	structures[location].queue.append(job.id)
 	return ""
 
 

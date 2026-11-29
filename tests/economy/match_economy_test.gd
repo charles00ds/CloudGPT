@@ -10,6 +10,7 @@ var _failures: int = 0
 func _initialize() -> void:
 	_test_construction_and_atomic_refund()
 	_test_blocked_exit_and_fifo_training()
+	_test_training_uses_available_buildings()
 	_test_power_shortage_changes_rate()
 	_test_finite_flux_and_multiple_harvesters()
 	_test_interruption_preserves_cargo()
@@ -108,6 +109,23 @@ func _test_blocked_exit_and_fifo_training() -> void:
 	game.advance()
 	_check(economy.population(1) == 1 and economy.jobs.is_empty(), "Clearing an exit resumes spawning without a second charge")
 	_check(game.units[blockers.size() + 1].kind == &"rifle", "Production emits the requested unit kind")
+
+
+func _test_training_uses_available_buildings() -> void:
+	var game := _match()
+	var economy := game.economy
+	economy.add_ready_structure(1, &"barracks", Vector2i(8, 7))
+	economy.add_ready_structure(1, &"barracks", Vector2i(14, 7))
+	var first := economy.structure_at(Vector2i(8, 7))
+	var second := economy.structure_at(Vector2i(14, 7))
+	_check(economy.training_site(1, &"rifle") == first, "Identical idle producers use creation order")
+	_order(game, 1, Command.Kind.TRAIN, &"rocket")
+	_order(game, 1, Command.Kind.TRAIN, &"rifle")
+	game.advance()
+	_check(economy.jobs[1].structure_id == first and economy.jobs[2].structure_id == second, "Same-tick training orders can use different producers")
+	_check(economy.training_site(1, &"rifle") == second, "Producer selection compares remaining work")
+	economy.jobs[2].blocked = true
+	_check(economy.training_site(1, &"rifle") == first, "An unblocked producer takes priority over a blocked exit")
 
 
 func _test_power_shortage_changes_rate() -> void:

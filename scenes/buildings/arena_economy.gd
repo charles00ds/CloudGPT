@@ -96,8 +96,7 @@ func _begin_placement(kind: StringName) -> void:
 
 
 func _train(kind: StringName) -> void:
-	var location := _simulation.economy.producer(_player, Catalog.UNITS[kind].producer)
-	order_requested.emit(Command.Kind.TRAIN, kind, location, Vector2i.ZERO)
+	order_requested.emit(Command.Kind.TRAIN, kind, 0, Vector2i.ZERO)
 
 
 func _cancel_selection() -> void:
@@ -119,7 +118,7 @@ func _refresh() -> void:
 		var reason := economy.building_requirement(_player, kind)
 		_update_availability(_build_buttons[kind], reason)
 	for kind in _train_buttons:
-		var location := economy.producer(_player, Catalog.UNITS[kind].producer)
+		var location := economy.training_site(_player, kind)
 		var reason := economy.training_error(_player, location, kind)
 		_update_availability(_train_buttons[kind], reason)
 	for cell in _deposit_views:
