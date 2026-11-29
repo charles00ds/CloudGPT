@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shutil
+import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -45,6 +46,7 @@ def build_fixture(project: Path, export: Path) -> None:
         ROOT / "scripts/save/settings", project / "scripts/save/settings",
     )
     shutil.copyfile(ROOT / "export_presets.cfg", project / "export_presets.cfg")
+    shutil.copytree(ROOT / "web/runtime", project / "web/runtime")
     shutil.copyfile(ROOT / "tests/settings/browser_case.gd", project / "browser_case.gd")
     (project / "project.godot").write_text(
         'config_version=5\n[application]\nconfig/name="Settings Browser Test"\n'
@@ -81,13 +83,13 @@ def verify_browser(url: str) -> None:
             args=["--enable-webgl", "--use-gl=angle", "--use-angle=swiftshader",
                   "--enable-unsafe-swiftshader"],
         )
-        with chromium.new_context() as context:
+        with chromium.new_context(ignore_https_errors=True) as context:
             page = context.new_page()
             phase(page, url, "save")
             # Godot synchronizes its virtual filesystem with IndexedDB asynchronously.
             page.wait_for_function(SETTINGS_RECORD, timeout=20_000)
             phase(page, url, "reload")
-        with chromium.new_context() as context:
+        with chromium.new_context(ignore_https_errors=True) as context:
             context.add_init_script(
                 'Object.defineProperty(window, "indexedDB", { get() {'
                 'throw new DOMException("Storage unavailable", "SecurityError");'
@@ -102,12 +104,22 @@ def main() -> None:
         directory = Path(temporary)
         export = directory / "export"
         build_fixture(directory / "project", export)
+        cert = directory / "localhost.crt"
+        key = directory / "localhost.key"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-keyout", str(key), "-out", str(cert),
+        ], check=True, stdout=subprocess.DEVNULL)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
         handler = partial(SimpleHTTPRequestHandler, directory=export)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                verify_browser(f"http://127.0.0.1:{server.server_port}/")
+                verify_browser(f"https://127.0.0.1:{server.server_port}/")
             finally:
                 server.shutdown()
                 thread.join()
