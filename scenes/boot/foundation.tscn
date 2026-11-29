@@ -127,6 +127,13 @@ text = "Activate scanner"
 unique_name_in_owner = true
 text = "Open test arena"
 
+[node name="DustlineButton" type="Button" parent="Interface/Controls/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(182, 46)
+layout_mode = 2
+theme_override_styles/normal = SubResource("Button")
+text = "Play Dustline Basin"
+
 [node name="ConsoleButton" type="Button" parent="Interface/Controls/Row"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(185, 46)

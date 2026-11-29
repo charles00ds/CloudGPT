@@ -10,6 +10,9 @@ const Structure := preload("res://scripts/construction/match_structure.gd")
 const CombatFeedback := preload("res://scenes/units/combat_feedback.gd")
 const Outcome := preload("res://scripts/simulation/outcomes/match_outcome.gd")
 const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
+const Dustline := preload("res://data/maps/dustline_basin/layout.gd")
+const DustlineTerrain := preload("res://scenes/maps/dustline_basin/terrain.gd")
+const DustlineOverview := preload("res://scenes/maps/dustline_basin/overview.gd")
 
 const PLAYER: int = 1
 const OPPONENT_ID: int = 2
@@ -22,8 +25,10 @@ const FRIENDLY := Color("#58d7e4")
 const OPPONENT := Color("#e7a56c")
 
 @export var skirmish := false
+@export var dustline_basin := false
 
 var simulation: Simulation
+var overview: DustlineOverview
 var economy_view := EconomyView.new()
 var selection := Selection.new()
 var camera := Camera3D.new()
@@ -49,30 +54,18 @@ func _ready() -> void:
 		Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1),
 		Vector2i(1, 1), Vector2i(3, -4), Vector2i(4, -4),
 	]
-	simulation = Simulation.new(ARENA, blocked, SEED)
+	var seed := SEED
+	if dustline_basin:
+		blocked = Dustline.blocked_cells()
+		seed = Dustline.SEED
+	simulation = Simulation.new(Dustline.BOUNDS if dustline_basin else ARENA, blocked, seed)
 	_build_stage(blocked)
-	simulation.economy.start_player(PLAYER, Vector2i(-10, 4))
-	var rival_base := Vector2i(6, -6) if skirmish else Vector2i(8, -7)
-	simulation.economy.start_player(OPPONENT_ID, rival_base)
-	simulation.economy.add_deposit(Vector2i(-9, -5), 4000)
-	simulation.economy.add_deposit(Vector2i(6, 4), 5500)
-	if skirmish:
-		simulation.economy.add_deposit(Vector2i(10, -7), 4000)
 	simulation.unit_added.connect(_on_unit_added)
-	var starts: Array[Vector2i] = [
-		Vector2i(-6, 2), Vector2i(-5, 2), Vector2i(-6, 3), Vector2i(-5, 3),
-		Vector2i(6, -3), Vector2i(7, -4),
-	]
-	for index in starts.size():
-		var player := PLAYER if index < 4 else OPPONENT_ID
-		var unit_kind: StringName = &""
-		if skirmish:
-			unit_kind = &"rocket" if index in [0, 2, 5] else &"rifle"
-		simulation.add_unit(index + 1, player, starts[index], unit_kind)
-	simulation.add_unit(7, PLAYER, Vector2i(-9, -3), &"harvester")
+	if dustline_basin:
+		_spawn_dustline()
+	else:
+		_spawn_test_arena()
 	if skirmish:
-		simulation.add_unit(8, OPPONENT_ID, Vector2i(10, -5), &"harvester")
-		simulation.add_unit(9, PLAYER, Vector2i(-10, 1), &"engineer")
 		simulation.enable_skirmish(PLAYER, OPPONENT_ID)
 		var feedback := CombatFeedback.new()
 		add_child(feedback)
@@ -89,7 +82,49 @@ func _ready() -> void:
 	economy_view.order_requested.connect(_issue_economy)
 	_update_camera(0.0)
 	_show_selection()
-	print("IRON_FRONT_ARENA_READY seed=", SEED)
+	print("IRON_FRONT_ARENA_READY seed=", seed)
+	if dustline_basin:
+		print("IRON_FRONT_DUSTLINE_READY")
+
+
+func _spawn_dustline() -> void:
+	var headquarters := Rect2i(Dustline.HOME, Vector2i(2, 2))
+	simulation.economy.start_player(PLAYER, headquarters.position)
+	simulation.economy.start_player(OPPONENT_ID, Dustline.opposing_footprint(headquarters).position)
+	var deposits := Dustline.deposits()
+	for cell in deposits:
+		simulation.economy.add_deposit(cell, deposits[cell])
+	var id := 1
+	for kind: StringName in Dustline.STARTERS:
+		for cell: Vector2i in Dustline.STARTERS[kind]:
+			simulation.add_unit(id, PLAYER, cell, kind)
+			simulation.add_unit(id + 1, OPPONENT_ID, Dustline.opposite(cell), kind)
+			id += 2
+	_center_on_cell(Dustline.CAMERA_START)
+
+
+func _spawn_test_arena() -> void:
+	simulation.economy.start_player(PLAYER, Vector2i(-10, 4))
+	var rival_base := Vector2i(6, -6) if skirmish else Vector2i(8, -7)
+	simulation.economy.start_player(OPPONENT_ID, rival_base)
+	simulation.economy.add_deposit(Vector2i(-9, -5), 4000)
+	simulation.economy.add_deposit(Vector2i(6, 4), 5500)
+	if skirmish:
+		simulation.economy.add_deposit(Vector2i(10, -7), 4000)
+	var starts: Array[Vector2i] = [
+		Vector2i(-6, 2), Vector2i(-5, 2), Vector2i(-6, 3), Vector2i(-5, 3),
+		Vector2i(6, -3), Vector2i(7, -4),
+	]
+	for index in starts.size():
+		var player := PLAYER if index < 4 else OPPONENT_ID
+		var unit_kind: StringName = &""
+		if skirmish:
+			unit_kind = &"rocket" if index in [0, 2, 5] else &"rifle"
+		simulation.add_unit(index + 1, player, starts[index], unit_kind)
+	simulation.add_unit(7, PLAYER, Vector2i(-9, -3), &"harvester")
+	if skirmish:
+		simulation.add_unit(8, OPPONENT_ID, Vector2i(10, -5), &"harvester")
+		simulation.add_unit(9, PLAYER, Vector2i(-10, 1), &"engineer")
 
 
 func _process(delta: float) -> void:
@@ -159,7 +194,7 @@ func _mouse_button(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed:
 				var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
-				camera.size = clampf(camera.size + direction * 1.6, 10.0, 29.0)
+				camera.size = clampf(camera.size + direction * 1.6, 10.0, 48.0 if dustline_basin else 29.0)
 		_:
 			return
 	get_viewport().set_input_as_handled()
@@ -207,7 +242,9 @@ func _key(event: InputEventKey) -> void:
 		return
 	if event.ctrl_pressed or event.shift_pressed:
 		return
-	if key == KEY_ESCAPE and economy_view.is_placing():
+	if dustline_basin and key == KEY_HOME:
+		_center_on_cell(Dustline.CAMERA_START)
+	elif key == KEY_ESCAPE and economy_view.is_placing():
 		economy_view.cancel_placement()
 	elif key == KEY_ESCAPE and attack_target_pending:
 		attack_target_pending = false
@@ -310,6 +347,8 @@ func _issue_economy(kind: Command.Kind, item: StringName, entity_id: int, cell: 
 
 
 func _show_result(command: Command, accepted: bool, reason: String) -> void:
+	if command.player_id != PLAYER:
+		return
 	if not accepted:
 		status.text = reason
 		print("IRON_FRONT_ARENA_ORDER_REJECTED=", reason)
@@ -336,15 +375,22 @@ func _center_selection() -> void:
 	camera_target = center / selection.selected.size()
 
 
+func _center_on_cell(cell: Vector2i) -> void:
+	camera_target = _cell_position(cell)
+
+
 func _update_camera(delta: float) -> void:
 	var horizontal := int(pressed_keys.has(KEY_RIGHT) or pressed_keys.has(KEY_D)) - int(pressed_keys.has(KEY_LEFT) or pressed_keys.has(KEY_A))
 	var vertical := int(pressed_keys.has(KEY_DOWN) or pressed_keys.has(KEY_S)) - int(pressed_keys.has(KEY_UP) or pressed_keys.has(KEY_W))
 	var right := Vector3(CAMERA_OFFSET.z, 0.0, -CAMERA_OFFSET.x).normalized()
 	var back := Vector3(CAMERA_OFFSET.x, 0.0, CAMERA_OFFSET.z).normalized()
 	camera_target += (right * horizontal + back * vertical).normalized() * CAMERA_SPEED * delta
-	camera_target.x = clampf(camera_target.x, ARENA.position.x, ARENA.end.x - 1)
-	camera_target.z = clampf(camera_target.z, ARENA.position.y, ARENA.end.y - 1)
+	var bounds := simulation.grid.bounds
+	camera_target.x = clampf(camera_target.x, bounds.position.x, bounds.end.x - 1)
+	camera_target.z = clampf(camera_target.z, bounds.position.y, bounds.end.y - 1)
 	camera.look_at_from_position(camera_target + CAMERA_OFFSET, camera_target)
+	if overview != null:
+		overview.focus_at(Vector2i(roundi(camera_target.x), roundi(camera_target.z)))
 
 
 func _screen_cell(screen: Vector2) -> Vector2i:
@@ -352,7 +398,7 @@ func _screen_cell(screen: Vector2) -> Vector2i:
 	var ray_direction := camera.project_ray_normal(screen)
 	var intersection: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ray_origin, ray_direction)
 	if intersection == null:
-		return ARENA.end
+		return simulation.grid.bounds.end
 	var world := intersection as Vector3
 	return Vector2i(roundi(world.x), roundi(world.z))
 
@@ -373,9 +419,12 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 	sun.light_energy = 1.2
 	add_child(sun)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 20.0
+	camera.size = 24.0 if dustline_basin else 20.0
 	camera.current = true
 	add_child(camera)
+	if dustline_basin:
+		add_child(DustlineTerrain.new())
+		return
 	var floor := _box(Vector3(ARENA.size.x, 0.12, ARENA.size.y), Color("#263649"))
 	floor.position = Vector3(-0.5, -0.07, -0.5)
 	add_child(floor)
@@ -403,7 +452,7 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 func _on_unit_added(unit: Unit) -> void:
 	_build_unit(unit.id, unit.player_id, unit.cell, unit.kind)
 	if not unit.kind.is_empty():
-		print("IRON_FRONT_UNIT_ADDED=", unit.kind)
+		print("IRON_FRONT_UNIT_ADDED=", unit.kind, " player=", unit.player_id)
 
 
 func _on_unit_destroyed(unit: Unit) -> void:
@@ -488,6 +537,8 @@ func _build_overlay() -> void:
 	header.add_child(row)
 	var title := Label.new()
 	title.text = "IRON FRONT  /  SKIRMISH" if skirmish else "IRON FRONT  /  FIELD MANEUVERS"
+	if dustline_basin:
+		title.text = "IRON FRONT  /  DUSTLINE BASIN"
 	title.add_theme_font_size_override("font_size", 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
@@ -512,6 +563,20 @@ func _build_overlay() -> void:
 	help.text = "Click / drag select · Right-click move or harvest Flux · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
 	if skirmish:
 		help.text = "Right-click to move, attack, harvest or repair · A attack-move · S stop · H hold\nDestroy all enemy command and production buildings · Arrows pan · Wheel zoom"
+	if dustline_basin:
+		help.text = "Right-click move, attack, harvest or repair · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Click minimap to jump · Home returns to base"
+		overview = DustlineOverview.new()
+		overview.simulation = simulation
+		canvas.add_child(overview)
+		overview.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
+		overview.offset_left = 10.0
+		overview.offset_right = 172.0
+		overview.offset_top = -249.0
+		overview.offset_bottom = -68.0
+		overview.sector_selected.connect(func(cell: Vector2i) -> void:
+			_center_on_cell(cell)
+			print("IRON_FRONT_DUSTLINE_CAMERA=", cell)
+		)
 	footer.add_child(help)
 
 
