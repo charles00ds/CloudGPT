@@ -79,15 +79,16 @@ def main():
                 page.mouse.click(*project((-28, -5)), button="right")
 
             with expect("IRON_FRONT_STRUCTURE_READY=generator", 45_000):
-                place(173, (-35, -2))
+                place(174, (-35, -2))
             with expect("IRON_FRONT_STRUCTURE_READY=barracks", 55_000):
-                place(241, (-35, -5))
-                place(207, (-32, -2))
+                place(270, (-35, -5))
+                place(222, (-32, -2))
 
             with expect("IRON_FRONT_FLUX_DELIVERED=500", 95_000):
                 with expect("IRON_FRONT_UNIT_ADDED=rifle player=1", 35_000):
                     with expect("IRON_FRONT_ARENA_ORDER=Training queued"):
-                        page.mouse.click(1005, 335)
+                        page.mouse.click(1085, 121)
+                        page.mouse.click(1005, 174)
             screenshot("dustline-economy")
 
             with page.expect_console_message(
@@ -103,7 +104,7 @@ def main():
                     page.mouse.up()
                 # Center the opposing sector without relying on markers hidden by fog.
                 with expect("IRON_FRONT_DUSTLINE_CAMERA=") as jump:
-                    page.mouse.click(127.5, 494)
+                    page.mouse.click(137, 484)
                 camera = literal_eval(jump.value.text.partition("=")[2])
                 assert abs(camera[0] - 32) <= 2 and abs(camera[1] + 6) <= 2, camera
                 with expect("IRON_FRONT_ARENA_ATTACK_ARMED"):

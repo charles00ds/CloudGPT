@@ -2,6 +2,9 @@ extends SceneTree
 
 const Shell = preload("res://scenes/menu/shell.tscn")
 const Palette = preload("res://scenes/ui/theme/console_theme.gd")
+const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
+const Settings := preload("res://scripts/save/settings/settings_service.gd")
+const Storage := preload("res://scripts/save/settings/settings_storage.gd")
 
 var failures: int
 
@@ -11,6 +14,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	set_meta(Preferences.SESSION, Settings.new(Storage.new("user://missing-console-test-directory/settings.json")))
 	var shell := Shell.instantiate()
 	root.add_child(shell)
 	await process_frame
@@ -42,13 +46,16 @@ func _run() -> void:
 
 	shell.show_pause()
 	_button(shell, "Settings").pressed.emit()
-	_button(shell, "115%").pressed.emit()
-	_expect(shell.preferences["ui_scale"] == 115, "Scale selection updates UI preferences")
+	var scale := shell.first_focus as OptionButton
+	scale.select(2)
+	scale.item_selected.emit(2)
+	_expect(shell.preferences.ui_scale == 115, "Scale selection updates UI preferences")
 	var motion: CheckButton = _button(shell, "Reduced motion") as CheckButton
 	motion.toggled.emit(true)
 	_button(shell, "Back").pressed.emit()
 	_expect(shell.current_screen == "Pause", "Settings returns to the paused match")
 	_expect(shell.content.modulate.a == 1.0, "Reduced motion skips screen fades")
+	shell.preferences.restore_defaults()
 	_button(shell, "Restart match").pressed.emit()
 	await process_frame
 	var confirmation := _dialog(shell)

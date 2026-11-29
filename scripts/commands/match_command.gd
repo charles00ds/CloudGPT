@@ -1,7 +1,7 @@
 extends RefCounted
 ## Player intent queued for one simulation tick. The model validates the whole command.
 
-enum Kind { MOVE, ATTACK_MOVE, STOP, HOLD, HARVEST, CONSTRUCT, TRAIN, CANCEL, UNLOAD, ATTACK_UNIT, ATTACK_STRUCTURE, REPAIR }
+enum Kind { MOVE, ATTACK_MOVE, STOP, HOLD, HARVEST, CONSTRUCT, TRAIN, CANCEL, UNLOAD, ATTACK_UNIT, ATTACK_STRUCTURE, REPAIR, RALLY }
 
 var player_id: int
 var units: Array[int]
