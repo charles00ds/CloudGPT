@@ -3,6 +3,7 @@ extends SceneTree
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
 const Profile := preload("res://data/units/slice/combat_profile.gd")
 const Catalog := preload("res://data/buildings/match_catalog.gd")
+const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
 const Factions := preload("res://data/factions/match_factions.gd")
 const Fog := preload("res://scripts/fog/match_fog.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
@@ -52,6 +53,14 @@ func _rosters() -> void:
 	_check(game.economy.training_error(1, factory, &"pulse_artillery") == "Requires Tech laboratory", "Missing tier displayed")
 	_check(game.economy.training_error(1, factory, &"bulwark_tank") == "Forge Directorate only", "Opponent unit rejected server-side")
 	_check(game.economy.building_requirement(1, &"tech_lab") == "Requires Radar station", "Radar required for technology")
+	game.enable_skirmish(1, 2, false, true)
+	var sidebar := EconomyView.new()
+	sidebar.initialize(game, 1)
+	var siege: Button = sidebar._train_buttons[&"pulse_artillery"]
+	_check(siege.disabled and siege.tooltip_text.contains("Tier 3"), "Disabled specialist describes its tier")
+	_check(siege.tooltip_text.contains("Unavailable: Requires Tech laboratory"), "Disabled specialist displays missing tech")
+	_check(not sidebar._train_buttons.has(&"siege_crawler"), "Opponent specialist is absent from the faction menu")
+	sidebar.free()
 
 
 func _fog_and_siege() -> void:
