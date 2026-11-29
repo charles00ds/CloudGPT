@@ -5,6 +5,7 @@ const Factions := preload("res://data/factions/match_factions.gd")
 const Battlefield := preload("res://scenes/match/battlefield.gd")
 const Opponent := preload("res://scripts/ai/skirmish_opponent.gd")
 const ConsoleRoute := preload("res://scenes/menu/console_route.gd")
+const WebControls := preload("res://scripts/ui/browser_controls.gd")
 
 @onready var animation: AnimationPlayer = %Relay.get_node_or_null("AnimationPlayer")
 @onready var action: Button = %ScanButton
@@ -22,12 +23,14 @@ func _ready() -> void:
 	if animation == null or not animation.has_animation(SCAN_CLIP):
 		action.disabled = true
 		status.text = "Scanner unavailable"
+		_publish_web_controls()
 		push_error("Relay import must include the scanner animation.")
 		return
 	animation.get_animation(SCAN_CLIP).loop_mode = Animation.LOOP_LINEAR
 	action.pressed.connect(_toggle_scan)
 	action.grab_focus()
 	tone.stream = _make_tone()
+	_publish_web_controls()
 	print("IRON_FRONT_FOUNDATION_READY imported_clip=", SCAN_CLIP)
 
 
@@ -42,7 +45,21 @@ func _toggle_scan() -> void:
 		animation.pause()
 		action.text = "Activate scanner"
 		status.text = "Scanner paused"
+	WebControls.refresh(self, status.text)
 	print("IRON_FRONT_SCAN_ACTIVE=", scan_active)
+
+
+func _publish_web_controls() -> void:
+	WebControls.present(self, "Relay", "Meridian field relay", status.text, [
+		WebControls.button("command-console", %ConsoleButton),
+		WebControls.button("scanner", action),
+		WebControls.button("play-dustline", %DustlineButton),
+		WebControls.button("test-arena", %ArenaButton),
+	])
+
+
+func _exit_tree() -> void:
+	WebControls.clear(self)
 
 
 func _make_tone() -> AudioStreamWAV:
