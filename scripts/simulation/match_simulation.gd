@@ -5,6 +5,10 @@ const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Command := preload("res://scripts/commands/match_command.gd")
 const Economy := preload("res://scripts/economy/match_economy.gd")
+const Combat := preload("res://scripts/combat/match_combat.gd")
+const Opponent := preload("res://scripts/ai/skirmish_opponent.gd")
+const Outcome := preload("res://scripts/simulation/outcomes/match_outcome.gd")
+const Profile := preload("res://data/units/slice/combat_profile.gd")
 const Catalog := preload("res://data/buildings/match_catalog.gd")
 
 const TICKS_PER_SECOND: int = 20
@@ -14,12 +18,18 @@ const MAX_FORMATION_RADIUS: int = 8
 
 signal command_resolved(command: Command, accepted: bool, reason: String)
 signal unit_added(unit: Unit)
+signal match_finished(result: Outcome.State)
 signal unit_stepped(unit_id: int, previous_cell: Vector2i, cell: Vector2i, tick: int)
 
 var grid: Grid
 var units: Dictionary[int, Unit] = {}
 var occupied: Dictionary[Vector2i, int] = {}
 var economy: Economy
+var combat: Combat
+var outcome := Outcome.State.ACTIVE
+var _skirmish_player := 0
+var _skirmish_opponent := 0
+var _computer: Opponent
 var tick: int = 0
 var seed: int
 var rng := RandomNumberGenerator.new()
@@ -32,6 +42,14 @@ func _init(area: Rect2i, blocked_cells: Array[Vector2i], session_seed: int) -> v
 	seed = session_seed
 	rng.seed = seed
 	economy = Economy.new(grid, units, occupied, _spawn_trained, TICKS_PER_SECOND)
+	combat = Combat.new(grid, units, occupied, economy, TICKS_PER_SECOND)
+
+
+func enable_skirmish(player_id: int, opponent_id: int, automated: bool = true) -> void:
+	_skirmish_player = player_id
+	_skirmish_opponent = opponent_id
+	if automated:
+		_computer = Opponent.new(opponent_id, player_id, TICKS_PER_SECOND)
 
 
 func add_unit(id: int, player: int, cell: Vector2i, kind: StringName = &"") -> bool:
@@ -41,6 +59,8 @@ func add_unit(id: int, player: int, cell: Vector2i, kind: StringName = &"") -> b
 	if Catalog.UNITS.has(kind):
 		move_ticks = roundi(TICKS_PER_SECOND / float(Catalog.UNITS[kind].speed))
 	var unit := Unit.new(id, player, cell, kind, move_ticks)
+	unit.hp = Profile.UNITS.get(kind, {}).get("hp", 100)
+	unit.order = Command.Kind.STOP
 	units[id] = unit
 	occupied[cell] = id
 	_next_unit = maxi(id + 1, _next_unit)
@@ -53,6 +73,9 @@ func _spawn_trained(player: int, cell: Vector2i, kind: StringName) -> bool:
 
 
 func enqueue(command: Command) -> void:
+	if outcome != Outcome.State.ACTIVE:
+		command_resolved.emit(command, false, "The match is finished")
+		return
 	if command.tick <= tick:
 		command_resolved.emit(command, false, "Order is for a past tick")
 		return
@@ -60,6 +83,8 @@ func enqueue(command: Command) -> void:
 
 
 func advance() -> void:
+	if outcome != Outcome.State.ACTIVE:
+		return
 	tick += 1
 	var later: Array[Command] = []
 	var due: Array[Command] = []
@@ -71,11 +96,22 @@ func advance() -> void:
 	_pending = later
 	for command in due:
 		_execute(command)
+	if _computer != null:
+		for command in _computer.orders(tick, economy, grid, units):
+			_execute(command)
 	var ids := units.keys()
 	ids.sort()
 	for id in ids:
-		_step(units[id])
+		var unit := units[id]
+		if _skirmish_player == 0 or not combat.is_engaged(unit):
+			_step(unit)
 	economy.advance(tick)
+	if _skirmish_player != 0:
+		combat.advance(tick)
+		outcome = Outcome.evaluate(economy.structures, _skirmish_player, _skirmish_opponent)
+		if outcome != Outcome.State.ACTIVE:
+			_pending.clear()
+			match_finished.emit(outcome)
 
 
 func _execute(command: Command) -> void:
@@ -93,6 +129,11 @@ func _execute(command: Command) -> void:
 			return
 		previous_id = id
 	match command.kind:
+		Command.Kind.ATTACK_UNIT, Command.Kind.ATTACK_STRUCTURE, Command.Kind.REPAIR:
+			var reason := "Start a skirmish to use combat orders" if _skirmish_player == 0 else combat.issue(command)
+			if not reason.is_empty():
+				command_resolved.emit(command, false, reason)
+				return
 		Command.Kind.STOP, Command.Kind.HOLD:
 			for id in command.units:
 				var unit := units[id]

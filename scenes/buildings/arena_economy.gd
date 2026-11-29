@@ -35,6 +35,7 @@ func initialize(simulation: Simulation, player: int) -> void:
 	_simulation.economy.structure_added.connect(_add_structure)
 	_simulation.economy.structure_completed.connect(_complete_structure)
 	_simulation.economy.structure_cancelled.connect(_remove_structure)
+	_simulation.economy.structure_destroyed.connect(_remove_structure)
 	_simulation.economy.cargo_delivered.connect(_show_delivery)
 	for structure in simulation.economy.structures.values():
 		_add_structure(structure)

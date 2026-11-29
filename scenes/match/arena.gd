@@ -7,9 +7,12 @@ const Selection := preload("res://scripts/selection/match_selection.gd")
 const SelectionOverlay := preload("res://scripts/selection/selection_overlay.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Structure := preload("res://scripts/construction/match_structure.gd")
+const CombatFeedback := preload("res://scenes/units/combat_feedback.gd")
+const Outcome := preload("res://scripts/simulation/outcomes/match_outcome.gd")
 const EconomyView := preload("res://scenes/buildings/arena_economy.gd")
 
 const PLAYER: int = 1
+const OPPONENT_ID: int = 2
 const CAMERA_SPEED: float = 11.0
 const DRAG_PIXELS: float = 7.0
 const SEED: int = 18081
@@ -17,6 +20,8 @@ const ARENA := Rect2i(-13, -10, 26, 20)
 const CAMERA_OFFSET := Vector3(11.0, 15.0, 13.0)
 const FRIENDLY := Color("#58d7e4")
 const OPPONENT := Color("#e7a56c")
+
+@export var skirmish := false
 
 var simulation: Simulation
 var economy_view := EconomyView.new()
@@ -47,19 +52,35 @@ func _ready() -> void:
 	simulation = Simulation.new(ARENA, blocked, SEED)
 	_build_stage(blocked)
 	simulation.economy.start_player(PLAYER, Vector2i(-10, 4))
-	simulation.economy.start_player(2, Vector2i(8, -7))
+	var rival_base := Vector2i(6, -6) if skirmish else Vector2i(8, -7)
+	simulation.economy.start_player(OPPONENT_ID, rival_base)
 	simulation.economy.add_deposit(Vector2i(-9, -5), 4000)
 	simulation.economy.add_deposit(Vector2i(6, 4), 5500)
+	if skirmish:
+		simulation.economy.add_deposit(Vector2i(10, -7), 4000)
 	simulation.unit_added.connect(_on_unit_added)
 	var starts: Array[Vector2i] = [
 		Vector2i(-6, 2), Vector2i(-5, 2), Vector2i(-6, 3), Vector2i(-5, 3),
 		Vector2i(6, -3), Vector2i(7, -4),
 	]
 	for index in starts.size():
-		var player := PLAYER if index < 4 else 2
-		var id := index + 1
-		simulation.add_unit(id, player, starts[index])
+		var player := PLAYER if index < 4 else OPPONENT_ID
+		var unit_kind: StringName = &""
+		if skirmish:
+			unit_kind = &"rocket" if index in [0, 2, 5] else &"rifle"
+		simulation.add_unit(index + 1, player, starts[index], unit_kind)
 	simulation.add_unit(7, PLAYER, Vector2i(-9, -3), &"harvester")
+	if skirmish:
+		simulation.add_unit(8, OPPONENT_ID, Vector2i(10, -5), &"harvester")
+		simulation.add_unit(9, PLAYER, Vector2i(-10, 1), &"engineer")
+		simulation.enable_skirmish(PLAYER, OPPONENT_ID)
+		var feedback := CombatFeedback.new()
+		add_child(feedback)
+		simulation.combat.damage_applied.connect(feedback.show_damage)
+		simulation.combat.repaired.connect(feedback.show_repair)
+		simulation.combat.unit_destroyed.connect(_on_unit_destroyed)
+		simulation.match_finished.connect(_show_outcome)
+		print("IRON_FRONT_SKIRMISH_READY")
 	simulation.command_resolved.connect(_show_result)
 	simulation.unit_stepped.connect(_on_unit_step)
 	_build_overlay()
@@ -151,7 +172,9 @@ func _finish_pointer(event: InputEventMouseButton) -> void:
 	if economy_view.is_placing():
 		economy_view.submit_placement(_screen_cell(event.position))
 	elif attack_target_pending:
-		_issue(Command.Kind.ATTACK_MOVE, _screen_cell(event.position))
+		var cell := _screen_cell(event.position)
+		if not _issue_battle_target(cell):
+			_issue(Command.Kind.ATTACK_MOVE, cell)
 		attack_target_pending = false
 	else:
 		_select_at(event.position, event.shift_pressed)
@@ -236,6 +259,8 @@ func _issue(kind: Command.Kind, target: Vector2i = Vector2i.ZERO) -> void:
 
 
 func _issue_contextual(cell: Vector2i) -> void:
+	if _issue_battle_target(cell):
+		return
 	var economy := simulation.economy
 	var structure_id := economy.structure_at(cell)
 	var structure: Structure = economy.structures.get(structure_id)
@@ -253,6 +278,33 @@ func _issue_contextual(cell: Vector2i) -> void:
 	simulation.enqueue(Command.new(PLAYER, harvesters, order, cell, simulation.tick + 1, &"", structure_id))
 
 
+func _issue_battle_target(cell: Vector2i) -> bool:
+	if not skirmish:
+		return false
+	var defender := simulation.occupied.get(cell, 0) as int
+	var unit: Unit = simulation.units.get(defender)
+	var structure_id := simulation.economy.structure_at(cell)
+	var structure: Structure = simulation.economy.structures.get(structure_id)
+	var order := Command.Kind.ATTACK_UNIT
+	var target := defender
+	if unit == null or unit.player_id == PLAYER:
+		if structure == null:
+			return false
+		target = structure_id
+		order = Command.Kind.REPAIR if structure.player_id == PLAYER else Command.Kind.ATTACK_STRUCTURE
+	var actors: Array[int] = []
+	for id in selection.selected:
+		var selected := simulation.units[id]
+		if order == Command.Kind.REPAIR and selected.kind == &"engineer":
+			actors.append(id)
+		elif order != Command.Kind.REPAIR and selected.kind in [&"rifle", &"rocket"]:
+			actors.append(id)
+	if actors.is_empty() and order == Command.Kind.REPAIR:
+		return false
+	simulation.enqueue(Command.new(PLAYER, actors, order, cell, simulation.tick + 1, &"", target))
+	return true
+
+
 func _issue_economy(kind: Command.Kind, item: StringName, entity_id: int, cell: Vector2i) -> void:
 	simulation.enqueue(Command.new(PLAYER, [], kind, cell, simulation.tick + 1, item, entity_id))
 
@@ -264,7 +316,7 @@ func _show_result(command: Command, accepted: bool, reason: String) -> void:
 		return
 	for id in command.units:
 		reported_arrival.erase(id)
-	var names := ["Move", "Attack-move", "Stop", "Hold", "Harvest", "Build queued", "Training queued", "Order cancelled", "Unload"]
+	var names := ["Move", "Attack-move", "Stop", "Hold", "Harvest", "Build queued", "Training queued", "Order cancelled", "Unload", "Attack unit", "Attack structure", "Repair"]
 	status.text = names[command.kind]
 	if command.kind <= Command.Kind.HARVEST:
 		status.text += " · %d selected" % selection.selected.size()
@@ -354,19 +406,34 @@ func _on_unit_added(unit: Unit) -> void:
 		print("IRON_FRONT_UNIT_ADDED=", unit.kind)
 
 
+func _on_unit_destroyed(unit: Unit) -> void:
+	views[unit.id].queue_free()
+	views.erase(unit.id)
+	rings.erase(unit.id)
+	reported_arrival.erase(unit.id)
+	var was_selected := selection.selected.has(unit.id)
+	selection.erase_unit(unit.id)
+	if was_selected:
+		_show_selection()
+
+
 func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	var view := Node3D.new()
 	view.position = _cell_position(cell)
 	add_child(view)
 	views[id] = view
 	var color := FRIENDLY if owner == PLAYER else OPPONENT
-	if kind == &"harvester":
-		color = Color("#d6d483")
+	match kind:
+		&"harvester":
+			color = color.lerp(Color("#d6d483"), 0.62)
+		&"engineer":
+			color = Color("#b8e5a6")
 	var body_size := Vector3(0.78, 0.39, 0.81) if kind == &"harvester" else Vector3(0.64, 0.34, 0.68)
 	var body := _box(body_size, color)
 	body.position.y = 0.21
 	view.add_child(body)
-	var turret := _box(Vector3(0.33, 0.16, 0.49), color.lightened(0.37))
+	var turret_size := Vector3(0.38, 0.22, 0.64) if kind == &"rocket" else Vector3(0.33, 0.16, 0.49)
+	var turret := _box(turret_size, color.lightened(0.37))
 	turret.position.y = 0.46
 	view.add_child(turret)
 	var ring := MeshInstance3D.new()
@@ -420,11 +487,16 @@ func _build_overlay() -> void:
 	var row := HBoxContainer.new()
 	header.add_child(row)
 	var title := Label.new()
-	title.text = "IRON FRONT  /  FIELD MANEUVERS"
+	title.text = "IRON FRONT  /  SKIRMISH" if skirmish else "IRON FRONT  /  FIELD MANEUVERS"
 	title.add_theme_font_size_override("font_size", 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
 	row.add_child(status)
+	if not skirmish:
+		var play := Button.new()
+		play.text = "Start skirmish"
+		play.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/match/skirmish.tscn"))
+		row.add_child(play)
 	var back := Button.new()
 	back.text = "Back to relay"
 	back.focus_mode = Control.FOCUS_NONE
@@ -438,4 +510,47 @@ func _build_overlay() -> void:
 	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var help := Label.new()
 	help.text = "Click / drag select · Right-click move or harvest Flux · A attack-move · S stop · H hold\nArrows pan · Wheel zoom · Shift + number save group · Number recall"
+	if skirmish:
+		help.text = "Right-click to move, attack, harvest or repair · A attack-move · S stop · H hold\nDestroy all enemy command and production buildings · Arrows pan · Wheel zoom"
 	footer.add_child(help)
+
+
+func _show_outcome(result: Outcome.State) -> void:
+	var outcomes := {
+		Outcome.State.VICTORY: ["Victory", "Enemy command and production eliminated."],
+		Outcome.State.DEFEAT: ["Defeat", "Your command and production were eliminated."],
+		Outcome.State.DRAW: ["Draw", "Both sides lost their final objective together."],
+	}
+	var copy: Array = outcomes[result]
+	print("IRON_FRONT_SKIRMISH_RESULT=", copy[0])
+	var canvas := CanvasLayer.new()
+	canvas.layer = 3
+	add_child(canvas)
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.04, 0.08, 0.12, 0.78)
+	canvas.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	backdrop.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 14)
+	center.add_child(stack)
+	var title := Label.new()
+	title.text = copy[0]
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 46)
+	stack.add_child(title)
+	var detail := Label.new()
+	detail.text = copy[1]
+	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(detail)
+	var replay := Button.new()
+	replay.text = "Play again"
+	replay.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	stack.add_child(replay)
+	replay.grab_focus()
+	var back := Button.new()
+	back.text = "Back to relay"
+	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn"))
+	stack.add_child(back)
