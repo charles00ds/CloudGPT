@@ -11,6 +11,7 @@ var scan_active: bool = false
 
 func _ready() -> void:
 	%ArenaButton.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/match/arena.tscn"))
+	%ConsoleButton.pressed.connect(_open_console)
 	if animation == null or not animation.has_animation(SCAN_CLIP):
 		action.disabled = true
 		status.text = "Scanner unavailable"
@@ -52,3 +53,7 @@ func _make_tone() -> AudioStreamWAV:
 	stream.mix_rate = SAMPLE_RATE
 	stream.data = bytes
 	return stream
+
+
+func _open_console() -> void:
+	get_tree().change_scene_to_file("res://scenes/menu/shell.tscn")

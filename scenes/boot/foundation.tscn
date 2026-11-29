@@ -126,3 +126,9 @@ text = "Activate scanner"
 [node name="ArenaButton" type="Button" parent="Interface/Controls/Row"]
 unique_name_in_owner = true
 text = "Open test arena"
+
+[node name="ConsoleButton" type="Button" parent="Interface/Controls/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(185, 46)
+layout_mode = 2
+text = "Command console"
