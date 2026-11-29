@@ -10,6 +10,7 @@ var scan_active: bool = false
 
 
 func _ready() -> void:
+	%ArenaButton.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/match/arena.tscn"))
 	if animation == null or not animation.has_animation(SCAN_CLIP):
 		action.disabled = true
 		status.text = "Scanner unavailable"
