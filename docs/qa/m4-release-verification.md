@@ -18,7 +18,11 @@ Packaged version `v0.1.0-rc.1` from the exact integrated source commit `44dacf38
 
 The extracted archive passed the original scanner and keyboard smoke, the semantic browser control suite, and the full field training journey through results, skirmish setup and return to Operations. A full Dustline Basin match also passed harvesting, construction, training, attack, defeat and rematch. Chrome for Testing 151.0.7922.34 headless shell ran these checks against loopback HTTPS and received `application/wasm`. Preserve this exact tested ZIP. A fresh Godot export of the same source can produce different package bytes.
 
-This artifact is a QA candidate. The target desktop browser matrix and hardware measurements remain pending, and no production host was published. See the [packaging guide](../release/packaging.md) for checksum and local serving commands.
+A further recheck of this same ZIP passed all 12 faction, battlefield, and difficulty combinations over loopback HTTPS in Chrome for Testing 151.0.7922.34 headless shell. Each case used seed 62417, confirmed the reported faction and battlefield configuration, selected a harvester, and issued a real right-click harvest order. No page or console errors were reported by the matrix.
+
+Mozilla Firefox 147.0.3 reached the exact archive’s HTTPS page in supported headless mode but exposed no WebGL 2 context. The game displayed its unsupported-browser message and Retry loading button. A headed check could not start because the executor denied the X.Org local and Unix listener sockets. This does not change the prior-candidate desktop Firefox evidence or establish Firefox gameplay on the exact release ZIP. Desktop Chrome, Edge, and Safari gameplay and the 720p integrated-GPU baseline remain unverified.
+
+This artifact is a QA candidate. The remaining target desktop browser and hardware measurements are pending, and no production host was published. See the [packaging guide](../release/packaging.md) for checksum and local serving commands.
 
 ## Prior candidate coverage
 
