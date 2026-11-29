@@ -12,6 +12,14 @@ Godot 4.7.2 imported and booted the candidate, passed the native settings suite 
 
 The Linux executor exposed no GPU device nodes, and its Unix stream socket probe failed with `EPERM`, matching the earlier desktop Chrome and Edge launch restriction. A supported desktop Safari target was unavailable. The 720p integrated-GPU performance and memory targets, full desktop Chrome and Edge, and desktop Safari still require verification. The earlier software-rendered soak is recorded below.
 
+## Verified downloadable candidate
+
+Packaged version `v0.1.0-rc.1` from the exact integrated source commit `44dacf3884f40a0e8887dee0e69ecfa4152a2b2b` with Godot 4.7.2 and the matching single-threaded Web template. The 12,095,752-byte archive has SHA-256 `87ad528f643e1683f9c411cb4c1abbd1aa643c8629b91b8e4794daec2864b078`. The detached archive digest, ZIP integrity, extracted file digests, and embedded source metadata all verified.
+
+The extracted archive passed the original scanner and keyboard smoke, the semantic browser control suite, and the full field training journey through results, skirmish setup and return to Operations. Chrome for Testing 151.0.7922.34 headless shell ran these checks against loopback HTTPS and received `application/wasm`. Preserve this exact tested ZIP. A fresh Godot export of the same source can produce different package bytes.
+
+This artifact is a QA candidate. The target desktop browser matrix and hardware measurements remain pending, and no production host was published. See the [packaging guide](../release/packaging.md) for checksum and local serving commands.
+
 ## Prior candidate coverage
 
 The exported build was tested at `88e91862cba7feaeeab94f732f814f37746186d3` on November 29, 2026. The QA host ran Linux x86-64 on an AMD EPYC 9V74 with 9 logical processors and 9.73 GiB of reported memory. The host exposed no DRM GPU device. Browser rendering used software.
