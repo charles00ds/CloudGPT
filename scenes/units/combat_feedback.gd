@@ -3,6 +3,13 @@ extends Node3D
 
 const DAMAGE_COLOR := Color("#ffc375")
 const REPAIR_COLOR := Color("#8dea9d")
+const FLASH := preload("res://assets/effects/muzzle_flash.glb")
+const IMPACT := preload("res://assets/effects/impact.glb")
+const EXPLOSION := preload("res://assets/effects/explosion.glb")
+const SMOKE := preload("res://assets/effects/smoke.glb")
+const MAX_EFFECTS := 16
+
+var _active_effects := 0
 
 
 func show_damage(from: Vector2i, to: Vector2i, amount: int, _health: int, destroyed: bool) -> void:
@@ -17,12 +24,39 @@ func show_damage(from: Vector2i, to: Vector2i, amount: int, _health: int, destro
 	var beam := MeshInstance3D.new()
 	beam.mesh = trace
 	add_child(beam)
-	get_tree().create_timer(0.11).timeout.connect(beam.queue_free)
+	var lifetime := create_tween()
+	lifetime.tween_interval(0.11)
+	lifetime.finished.connect(beam.queue_free)
+	_effect(FLASH, from, 0.18)
+	_effect(EXPLOSION if destroyed else IMPACT, to, 0.6 if destroyed else 0.32)
+	if destroyed:
+		_effect(SMOKE, to, 0.7)
 	_number(to, "−%d%s" % [amount, "  ×" if destroyed else ""], DAMAGE_COLOR)
 
 
 func show_repair(at: Vector2i, amount: int, _cost: int) -> void:
 	_number(at, "+%d" % amount, REPAIR_COLOR)
+
+
+func _effect(asset: PackedScene, cell: Vector2i, duration: float) -> void:
+	if _active_effects >= MAX_EFFECTS:
+		return
+	_active_effects += 1
+	var effect := asset.instantiate() as Node3D
+	effect.position = _at(cell)
+	add_child(effect)
+	var animation := effect.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if animation != null:
+		for clip in animation.get_animation_list():
+			if clip != &"RESET":
+				animation.play(clip)
+				break
+	var lifetime := create_tween()
+	lifetime.tween_interval(duration)
+	lifetime.finished.connect(func() -> void:
+		effect.queue_free()
+		_active_effects -= 1
+	)
 
 
 func _number(cell: Vector2i, copy: String, color: Color) -> void:

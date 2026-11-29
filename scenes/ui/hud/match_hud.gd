@@ -31,6 +31,8 @@ var _population: Label
 var _clock: Label
 var _feedback: Label
 var _selection: Label
+var _portrait: TextureRect
+var _portrait_path := ""
 var _health: ProgressBar
 var _alert_button: Button
 var _alert_cell := Vector2i.ZERO
@@ -144,9 +146,10 @@ func _build_header() -> void:
 	_settings_button = _button("Controls")
 	_settings_button.pressed.connect(_open_settings)
 	bar.add_child(_settings_button)
-	var exit := _button("Return to relay")
-	exit.pressed.connect(func() -> void: request_exit.emit())
-	bar.add_child(exit)
+	var pause := _button("Pause")
+	pause.custom_minimum_size.x = 124
+	pause.pressed.connect(func() -> void: request_exit.emit())
+	bar.add_child(pause)
 
 
 func _build_sidebar() -> void:
@@ -224,10 +227,22 @@ func _build_footer() -> void:
 	place(panel, Control.PRESET_BOTTOM_WIDE, Vector4(8, -67, -8, -8))
 	var row := Kit.row(10)
 	panel.add_child(row)
+	var roster := Kit.row(5)
+	roster.custom_minimum_size.x = 130
+	row.add_child(roster)
+	_portrait = TextureRect.new()
+	_portrait.custom_minimum_size = Vector2(39, 39)
+	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.hide()
+	roster.add_child(_portrait)
 	var squad := Kit.column(3)
-	squad.custom_minimum_size.x = 130
-	row.add_child(squad)
+	squad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	squad.alignment = BoxContainer.ALIGNMENT_CENTER
+	roster.add_child(squad)
 	_selection = _label("", 14)
+	_selection.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	squad.add_child(_selection)
 	_health = ProgressBar.new()
 	_health.show_percentage = false
@@ -280,12 +295,21 @@ func _refresh_selection() -> void:
 	var current := 0
 	var maximum := 0
 	var display_name := ""
+	var portrait_path := ""
 	for id in _selected:
 		if simulation.units.has(id):
 			var unit := simulation.units[id]
 			current += unit.hp
 			maximum += int(Profile.UNITS.get(unit.kind, {}).get("hp", 100))
 			display_name = Catalog.UNITS.get(unit.kind, {}).get("name", "Unit")
+			if _selected.size() == 1 and Profile.UNITS.has(unit.kind):
+				portrait_path = "res://assets/portraits/%s/%s.png" % [
+					simulation.economy.faction(unit.player_id), Profile.UNITS[unit.kind].model,
+				]
+	if portrait_path != _portrait_path:
+		_portrait_path = portrait_path
+		_portrait.texture = load(portrait_path) as Texture2D if not portrait_path.is_empty() else null
+		_portrait.visible = _portrait.texture != null
 	_selection.text = "No units selected" if _selected.is_empty() else (
 		display_name if _selected.size() == 1 else "%d selected" % _selected.size()
 	)

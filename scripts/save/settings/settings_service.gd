@@ -7,6 +7,7 @@ const Storage = preload("res://scripts/save/settings/settings_storage.gd")
 
 const SCHEMA_VERSION := 1
 const UI_SCALES := [85, 100, 115]
+const DEFAULT_VOLUMES := {&"Interface": 70, &"Effects": 80, &"Ambience": 45}
 
 enum LoadResult { LOADED, DEFAULTS_MISSING, DEFAULTS_INVALID, DEFAULTS_UNAVAILABLE, DEFAULTS_NEWER }
 
@@ -17,6 +18,7 @@ var edge_scroll: bool = true
 var _storage: Storage
 var _web: bool
 var _bindings: Dictionary
+var _volumes: Dictionary
 var _newer_schema := false
 
 
@@ -65,6 +67,7 @@ func save_settings() -> Error:
 		"version": SCHEMA_VERSION,
 		"preferences": {
 			"ui_scale": ui_scale, "reduced_motion": reduced_motion, "edge_scroll": edge_scroll,
+			"audio_volumes": _volumes,
 		},
 		"shortcuts": _bindings,
 	})
@@ -75,6 +78,16 @@ func restore_defaults() -> void:
 	reduced_motion = false
 	edge_scroll = true
 	_bindings = Shortcuts.defaults(_web)
+	_volumes = DEFAULT_VOLUMES.duplicate()
+
+
+func volume(channel: StringName) -> int:
+	return _volumes[channel]
+
+
+func set_volume(channel: StringName, level: int) -> void:
+	if DEFAULT_VOLUMES.has(channel):
+		_volumes[channel] = clampi(level, 0, 100)
 
 
 func shortcut_actions() -> Array[StringName]:
@@ -109,6 +122,12 @@ func _apply_preferences(preferences: Dictionary) -> void:
 	var scroll: Variant = preferences.get("edge_scroll")
 	if scroll is bool:
 		edge_scroll = scroll
+	var audio: Variant = preferences.get("audio_volumes")
+	if audio is Dictionary:
+		for channel in DEFAULT_VOLUMES:
+			var level: Variant = audio.get(String(channel))
+			if (level is int or level is float) and level == floorf(float(level)) and level >= 0 and level <= 100:
+				set_volume(channel, int(level))
 
 
 func _load_bindings(saved: Dictionary) -> void:

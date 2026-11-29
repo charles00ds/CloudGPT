@@ -7,6 +7,10 @@ config/name="IRON FRONT"
 run/main_scene="res://scenes/boot/foundation.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
+[autoload]
+
+SessionAudio="*res://scripts/audio/session_audio.gd"
+
 [display]
 
 window/size/viewport_width=1152

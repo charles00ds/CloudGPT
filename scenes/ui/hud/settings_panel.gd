@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const Audio := preload("res://scripts/audio/session_audio.gd")
 const Kit := preload("res://scripts/ui/components/console_kit.gd")
 const Palette := preload("res://scenes/ui/theme/console_theme.gd")
 const Settings := preload("res://scripts/save/settings/settings_service.gd")
@@ -15,6 +16,7 @@ var _buttons: Dictionary[StringName, Button] = {}
 var _scale: OptionButton
 var _motion: CheckButton
 var _edge: CheckButton
+var _volumes: Dictionary[StringName, HSlider] = {}
 
 
 func _ready() -> void:
@@ -60,6 +62,9 @@ func _ready() -> void:
 		button.pressed.connect(_begin_capture.bind(action))
 		row.add_child(button)
 		_buttons[action] = button
+	add_child(Kit.label("Audio", 20))
+	for channel: StringName in Settings.DEFAULT_VOLUMES:
+		_add_volume(channel)
 	var reset := Kit.button("Restore defaults")
 	reset.pressed.connect(func() -> void:
 		settings.restore_defaults()
@@ -111,10 +116,40 @@ func _add_toggle(parent: Control, caption: String, changed: Callable) -> CheckBu
 	return toggle
 
 
+func _add_volume(channel: StringName) -> void:
+	var row := Kit.row(10)
+	add_child(row)
+	var caption := Kit.label(String(channel), 15)
+	caption.custom_minimum_size.x = 100
+	row.add_child(caption)
+	var slider := HSlider.new()
+	slider.max_value = 100
+	slider.step = 5
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.accessibility_name = "%s volume" % channel
+	row.add_child(slider)
+	var amount := Kit.label("", 14)
+	amount.custom_minimum_size.x = 53
+	row.add_child(amount)
+	slider.value_changed.connect(func(level: float) -> void:
+		settings.set_volume(channel, int(level))
+		amount.text = "%d%%" % int(level)
+		_save()
+	)
+	slider.set_meta(&"volume_caption", amount)
+	_volumes[channel] = slider
+
+
 func _refresh() -> void:
 	_scale.select(Settings.UI_SCALES.find(settings.ui_scale))
 	_motion.set_pressed_no_signal(settings.reduced_motion)
 	_edge.set_pressed_no_signal(settings.edge_scroll)
+	for channel in _volumes:
+		var slider := _volumes[channel]
+		var amount: Label = slider.get_meta(&"volume_caption")
+		var level := settings.volume(channel)
+		slider.set_value_no_signal(level)
+		amount.text = "%d%%" % level
 	for action in _buttons:
 		var captions: PackedStringArray = []
 		for binding: Dictionary in settings.shortcut_bindings(action):
@@ -123,6 +158,8 @@ func _refresh() -> void:
 
 
 func _save() -> void:
+	Audio.current(get_tree()).apply_settings(settings)
+	Audio.current(get_tree()).interface_cue(&"confirm")
 	if settings.save_settings() == OK:
 		_status.text = "Settings saved."
 	else:

@@ -5,6 +5,7 @@ signal resume_requested
 signal restart_requested
 signal exit_match_requested
 
+const Audio := preload("res://scripts/audio/session_audio.gd")
 const Kit = preload("res://scripts/ui/components/console_kit.gd")
 const Palette = preload("res://scenes/ui/theme/console_theme.gd")
 const MapVisual = preload("res://scenes/menu/tactical_map.gd")
@@ -24,6 +25,7 @@ var available_maps: PackedStringArray = MAPS
 var available_difficulties: PackedStringArray = DIFFICULTIES
 var match_ready := false
 var tutorial_ready := false
+var match_overlay := false
 var current_screen := "Operations"
 var settings_return := "Operations"
 var match_result: Dictionary = {}
@@ -84,6 +86,7 @@ func show_pause() -> void:
 
 
 func _navigate(destination: String) -> void:
+	Audio.current(get_tree()).interface_cue(&"confirm")
 	if destination == "Settings" and current_screen != "Settings":
 		settings_return = current_screen
 	show_screen(destination)
@@ -115,7 +118,7 @@ func _build_frame() -> void:
 	var nameplate := Kit.label("IRON FRONT", 19)
 	header.add_child(nameplate)
 	Kit.fill(header)
-	for title in NAVIGATION:
+	for title in ([] if match_overlay else NAVIGATION):
 		var tab := Kit.button(title, &"ConsoleTab")
 		tab.toggle_mode = true
 		tab.set_pressed_no_signal(current_screen == title)
@@ -136,6 +139,8 @@ func _build_frame() -> void:
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(content)
 
+	if match_overlay:
+		return
 	var footer := Kit.row()
 	var gallery := Kit.button("UI gallery", &"ConsoleTab")
 	gallery.custom_minimum_size.y = 36
@@ -167,9 +172,12 @@ func _build_operations() -> void:
 	primary.pressed.connect(show_screen.bind("Skirmish"))
 	lead.add_child(primary)
 	first_focus = primary
-	var secondary := Kit.button("Open relay demo")
+	var secondary := Kit.button("Field training" if tutorial_ready else "Open relay demo")
 	secondary.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	secondary.pressed.connect(_open_foundation)
+	if tutorial_ready:
+		secondary.pressed.connect(_navigate.bind("Tutorial"))
+	else:
+		secondary.pressed.connect(_open_foundation)
 	lead.add_child(secondary)
 	Kit.fill(lead)
 
@@ -223,6 +231,7 @@ func _build_setup() -> void:
 			seed.grab_focus()
 			return
 		configuration["seed"] = null if seed.text.is_empty() else seed.text.to_int()
+		Audio.current(get_tree()).interface_cue(&"confirm")
 		show_screen("Loading")
 		start_requested.emit(configuration.duplicate(true))
 	)
@@ -242,11 +251,13 @@ func _add_choice(parent: Container, title: String, key: String, options: PackedS
 
 
 func _build_tutorial() -> void:
-	_heading("Field training", "Practice camera movement, selection, and issuing orders.")
+	_heading("Field training", "Train at Dustline Basin. Select and move a squad, build a barracks, deliver Flux, train a squad, and defeat a patrol.")
 	var action := Kit.button("Start training", &"ConsolePrimary")
 	action.disabled = not tutorial_ready
 	if tutorial_ready:
+		first_focus = action
 		action.pressed.connect(func() -> void:
+			Audio.current(get_tree()).interface_cue(&"confirm")
 			show_screen("Loading")
 			start_requested.emit({"tutorial": true})
 		)
@@ -257,7 +268,7 @@ func _build_tutorial() -> void:
 
 
 func _build_settings() -> void:
-	_heading("Settings", "Customize the command console and keyboard shortcuts.")
+	_heading("Settings", "Customize audio, the command console, and keyboard shortcuts.")
 	var controls := SettingsPanel.new()
 	controls.settings = preferences
 	content.add_child(controls)
@@ -299,11 +310,8 @@ func _build_pause() -> void:
 	)
 	content.add_child(restart)
 	var leave := Kit.button("Return to operations")
-	var leave_match := func() -> void:
-		exit_match_requested.emit()
-		show_screen("Operations")
 	leave.pressed.connect(func() -> void:
-		_show_dialog("Leave this match?", "Current match progress will be lost.", leave_match, leave)
+		_show_dialog("Leave this match?", "Current match progress will be lost.", exit_match_requested.emit, leave)
 	)
 	content.add_child(leave)
 

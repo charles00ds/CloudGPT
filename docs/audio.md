@@ -19,7 +19,7 @@ The game has eight original mono feedback cues and two original stereo battlefie
 
 Interface and economy cues use different rhythms and pitches so common actions are recognizable. The Dustline bed uses a low industrial hum under wind. Frozen Relay has brighter air and a higher oscillating relay tone. Both beds loop from the start in their Godot import metadata. The oscillators, modulation, and filtered noise are continuous through the seam.
 
-Task #11 owns playback and audio unlock. Start playback after a deliberate click or keypress, and keep separate controls for interface, effects, and ambience. The cue masters peak at −10 to −13 dBFS before encoding, with the beds at −17 dBFS. Keep ambience below effects and limit simultaneous combat voices during large engagements. Pair warnings and game events with their existing visual feedback. Play friendly completion cues for the local player and avoid playing world-space cues from unrevealed enemies because audio can reveal fogged positions.
+Playback begins after a deliberate click or keypress. Settings exposes separate Interface, Effects, and Ambience volume controls. Cue masters peak at −10 to −13 dBFS before encoding. The beds peak at −17 dBFS and use a lower default volume than effects. The mixer limits simultaneous positional cues and only plays them when both ends of the exchange are visible to the local player. Friendly completions share the same events as their visual alerts.
 
 ## Regenerate and verify
 
@@ -32,4 +32,4 @@ godot --headless --path . --script art_source/audio/verify_audio.gd
 bash web/ci/check-web.sh
 ```
 
-The validator prints `IRON_FRONT_AUDIO_READY one_shots=8 ambience=2` after checking the imported stream types, durations, and loop metadata. Keep the committed `.ogg.import` files to preserve the loop settings on clean imports. The standard Web gate verifies the exported foundation. When wiring the cues, verify actual audibility and volume controls in the exported game after the first input gesture.
+The validator prints `IRON_FRONT_AUDIO_READY one_shots=8 ambience=2` after checking the imported stream types, durations, and loop metadata. Keep the committed `.ogg.import` files to preserve the loop settings on clean imports. The standard Web gate verifies the exported foundation. The [M3 verification steps](milestones/m3.md#verification) check audible output after the first gesture and independent volume settings.

@@ -1,6 +1,7 @@
 extends Node3D
 ## Test-arena adapter. The model owns commands, movement and state.
 
+const Audio := preload("res://scripts/audio/session_audio.gd")
 const Factions := preload("res://data/factions/match_factions.gd")
 const Profile := preload("res://data/units/slice/combat_profile.gd")
 const FogTexture := preload("res://scripts/fog/fog_texture.gd")
@@ -20,6 +21,9 @@ const MatchHud := preload("res://scenes/ui/hud/match_hud.gd")
 const Preferences := preload("res://scripts/ui/hud/match_preferences.gd")
 const Settings := preload("res://scripts/save/settings/settings_service.gd")
 const Shortcuts := preload("res://scripts/save/settings/shortcut_catalog.gd")
+const MatchFlow := preload("res://scenes/match/presentation/match_flow.gd")
+const Objectives := preload("res://scripts/tutorial/objectives.gd")
+const ObjectivePanel := preload("res://scenes/tutorial/objective_panel.gd")
 
 const PLAYER: int = 1
 const OPPONENT_ID: int = 2
@@ -31,6 +35,7 @@ const CAMERA_OFFSET := Vector3(11.0, 15.0, 13.0)
 
 @export var skirmish := false
 @export var battlefield_id: StringName
+@export var training := false
 
 var battlefield: Battlefield
 var difficulty := Opponent.Difficulty.NORMAL
@@ -63,6 +68,13 @@ var accumulator: float = 0.0
 var last_group: int = 0
 var last_group_msec: int = 0
 var reported_arrival: Dictionary[int, bool] = {}
+var flow := MatchFlow.new()
+var objectives: Objectives
+var objective_panel: ObjectivePanel
+var objective_marker: Label3D
+var flux_delivered := 0
+var units_lost := 0
+var enemy_structures_lost := 0
 
 
 func _ready() -> void:
@@ -77,20 +89,25 @@ func _ready() -> void:
 		battlefield = Battlefield.new(battlefield_id)
 		bounds = battlefield.bounds
 		blocked = battlefield.blocked
-		player_faction = get_tree().get_meta(&"skirmish_faction", Factions.MERIDIAN)
-		difficulty = get_tree().get_meta(&"skirmish_difficulty", Opponent.Difficulty.NORMAL)
-		seed = int(get_tree().get_meta(&"skirmish_seed", battlefield.seed))
+		if not training:
+			player_faction = get_tree().get_meta(&"skirmish_faction", Factions.MERIDIAN)
+			difficulty = get_tree().get_meta(&"skirmish_difficulty", Opponent.Difficulty.NORMAL)
+		seed = battlefield.seed if training else int(get_tree().get_meta(&"skirmish_seed", battlefield.seed))
 	simulation = Simulation.new(bounds, blocked, seed)
 	_build_stage(blocked)
 	simulation.unit_added.connect(_on_unit_added)
-	if battlefield != null:
+	add_child(flow)
+	flow.paused_changed.connect(_on_pause)
+	if training:
+		_spawn_training()
+	elif battlefield != null:
 		simulation.economy.reserve_placement(battlefield.placement_blocked)
 		_spawn_battlefield()
 	else:
 		_spawn_test_arena()
 	home_cell = Vector2i(roundi(camera_target.x), roundi(camera_target.z))
 	if skirmish:
-		simulation.enable_skirmish(PLAYER, OPPONENT_ID, true, battlefield != null, difficulty)
+		simulation.enable_skirmish(PLAYER, OPPONENT_ID, not training, battlefield != null, difficulty)
 		if battlefield != null:
 			fog_texture = FogTexture.new(simulation, PLAYER)
 			terrain.setup_fog(fog_texture.texture)
@@ -104,6 +121,8 @@ func _ready() -> void:
 			func(from: Vector2i, to: Vector2i, amount: int, health: int, destroyed: bool) -> void:
 				if simulation.fog.is_visible(PLAYER, from) and simulation.fog.is_visible(PLAYER, to):
 					feedback.show_damage(from, to, amount, health, destroyed)
+					Audio.current(get_tree()).combat_cue(&"pulse", from)
+					Audio.current(get_tree()).combat_cue(&"impact", to)
 		)
 		simulation.combat.repaired.connect(func(at: Vector2i, amount: int, cost: int) -> void:
 			if simulation.fog.is_visible(PLAYER, at):
@@ -116,6 +135,10 @@ func _ready() -> void:
 	simulation.unit_stepped.connect(_on_unit_step)
 	settings = Preferences.current(get_tree())
 	_build_overlay()
+	if training:
+		_install_training()
+	if battlefield != null:
+		Audio.current(get_tree()).set_battlefield(battlefield_id)
 	add_child(economy_view)
 	economy_view.initialize(simulation, PLAYER, match_hud == null)
 	economy_view.order_requested.connect(_issue_economy)
@@ -123,10 +146,83 @@ func _ready() -> void:
 	_refresh_unit_visibility()
 	_show_selection()
 	print("IRON_FRONT_ARENA_READY seed=", seed)
-	if battlefield != null:
+	if training:
+		print("IRON_FRONT_TRAINING_READY")
+	elif battlefield != null:
 		print("IRON_FRONT_BATTLEFIELD_READY=", battlefield.name, " difficulty=", Opponent.DIFFICULTY_NAMES[difficulty], " seed=", seed)
 		if battlefield_id == Battlefield.DUSTLINE:
 			print("IRON_FRONT_DUSTLINE_READY")
+
+
+func _spawn_training() -> void:
+	var economy := simulation.economy
+	economy.start_player(PLAYER, battlefield.home, Factions.MERIDIAN)
+	economy.start_player(OPPONENT_ID, Battlefield.opposite_home(battlefield.home), Factions.FORGE)
+	economy.add_ready_structure(PLAYER, &"generator", Vector2i(-34, -1))
+	economy.add_ready_structure(PLAYER, &"refinery", Vector2i(-33, -5))
+	economy.add_deposit(Objectives.FLUX_MARK, battlefield.deposits[Objectives.FLUX_MARK])
+	simulation.add_unit(1, PLAYER, Vector2i(-28, 2), &"rifle")
+	simulation.add_unit(2, PLAYER, Vector2i(-29, -2), &"harvester")
+	_center_on_cell(battlefield.camera_start)
+
+
+func _install_training() -> void:
+	objectives = Objectives.new()
+	objective_panel = ObjectivePanel.new()
+	match_hud.get_parent().add_child(objective_panel)
+	objective_marker = Label3D.new()
+	objective_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	objective_marker.no_depth_test = true
+	objective_marker.modulate = Color("#9bf1f3")
+	objective_marker.font_size = 26
+	objective_marker.outline_size = 10
+	objective_marker.pixel_size = 0.024
+	add_child(objective_marker)
+	objectives.changed.connect(_show_training_step)
+	objectives.complete.connect(func() -> void:
+		print("IRON_FRONT_TRAINING_COMPLETE")
+		flow.show_results("Training complete", "You’re ready to command a skirmish.", "", true)
+	)
+	_show_training_step(Objectives.Step.SELECT)
+
+
+func _show_training_step(step: Objectives.Step) -> void:
+	objective_panel.show_step(step)
+	objective_marker.visible = true
+	var marks := {
+		Objectives.Step.SELECT: ["Rifle squad", Vector2i(-28, 2)],
+		Objectives.Step.MOVE: ["Move here", Objectives.MOVE_MARK],
+		Objectives.Step.BUILD: ["Barracks site", Objectives.BUILD_MARK],
+		Objectives.Step.HARVEST: ["Flux deposit", Objectives.FLUX_MARK],
+	}
+	match step:
+		Objectives.Step.COMBAT:
+			for offset in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, -1), Vector2i(1, -1), Vector2i(2, 0)]:
+				var cell: Vector2i = Objectives.TARGET_MARK + offset
+				if simulation.add_unit(Objectives.TARGET_ID, OPPONENT_ID, cell, &"rifle"):
+					marks[step] = ["Forge patrol", cell]
+					break
+	if marks.has(step):
+		objective_marker.text = "▾  " + marks[step][0]
+		objective_marker.position = _cell_position(marks[step][1]) + Vector3.UP * 1.45
+	else:
+		objective_marker.hide()
+	print("IRON_FRONT_TRAINING_STEP=", Objectives.Step.keys()[step])
+
+
+func _on_pause(paused: bool) -> void:
+	pressed_keys.clear()
+	accumulator = 0.0
+	overlay.is_dragging = false
+	overlay.queue_redraw()
+	pointer_down = false
+	Audio.current(get_tree()).pause_battlefield(paused)
+	Audio.current(get_tree()).interface_cue(&"cancel" if paused else &"confirm")
+	if match_hud != null:
+		match_hud.visible = not paused
+	if training:
+		objective_panel.visible = not paused
+	print("IRON_FRONT_MATCH_PAUSED=", paused)
 
 
 func _spawn_battlefield() -> void:
@@ -168,7 +264,7 @@ func _spawn_test_arena() -> void:
 
 
 func _process(delta: float) -> void:
-	if not focused or (match_hud != null and match_hud.settings_open()):
+	if not focused or flow.paused or flow.finished or (match_hud != null and match_hud.settings_open()):
 		return
 	accumulator += minf(delta, Simulation.TICK_SECONDS * 4.0)
 	while accumulator >= Simulation.TICK_SECONDS:
@@ -214,6 +310,13 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if flow.finished:
+		return
+	if flow.paused:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			flow.toggle_pause()
+		get_viewport().set_input_as_handled()
+		return
 	if match_hud != null and match_hud.settings_open():
 		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 			match_hud.dismiss_settings()
@@ -293,12 +396,14 @@ func _key(event: InputEventKey) -> void:
 	if key == KEY_ESCAPE and not event.alt_pressed and not event.ctrl_pressed and not event.meta_pressed:
 		if economy_view.is_placing():
 			economy_view.cancel_placement()
+			Audio.current(get_tree()).interface_cue(&"cancel")
 		elif attack_target_pending or target_kind >= 0:
+			Audio.current(get_tree()).interface_cue(&"cancel")
 			attack_target_pending = false
 			target_kind = -1
 			_show_selection()
 		else:
-			return
+			flow.toggle_pause()
 		get_viewport().set_input_as_handled()
 		return
 	var context := Shortcuts.Context.MATCH if selection.selected.is_empty() else Shortcuts.Context.MATCH_SELECTION
@@ -373,6 +478,8 @@ func _select_at(pointer: Vector2, toggle: bool) -> void:
 
 
 func _show_selection() -> void:
+	if objectives != null:
+		objectives.selected(selection.selected)
 	for id in rings:
 		rings[id].visible = selection.selected.has(id)
 	_report_feedback("%d selected" % selection.selected.size())
@@ -439,6 +546,8 @@ func _issue_economy(kind: Command.Kind, item: StringName, entity_id: int, cell: 
 func _show_result(command: Command, accepted: bool, reason: String) -> void:
 	if command.player_id != PLAYER:
 		return
+	if objectives != null:
+		objectives.command_resolved(command, accepted)
 	if not accepted:
 		_report_feedback(reason)
 		print("IRON_FRONT_ARENA_ORDER_REJECTED=", reason)
@@ -460,6 +569,8 @@ func _report_feedback(copy: String) -> void:
 
 
 func _on_unit_step(id: int, _previous: Vector2i, cell: Vector2i, _tick: int) -> void:
+	if objectives != null:
+		objectives.unit_stepped(id)
 	if cell == simulation.units[id].goal and not reported_arrival.has(id):
 		reported_arrival[id] = true
 		print("IRON_FRONT_ARENA_ARRIVED=", id, " cell=", cell)
@@ -559,6 +670,10 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 
 func _on_unit_added(unit: Unit) -> void:
 	_build_unit(unit.id, unit.player_id, unit.cell, unit.kind)
+	if simulation.tick > 0 and unit.player_id == PLAYER:
+		Audio.current(get_tree()).economy_cue(&"unit")
+	if objectives != null:
+		objectives.unit_added(unit)
 	if not unit.kind.is_empty():
 		print("IRON_FRONT_UNIT_ADDED=", unit.kind, " player=", unit.player_id)
 
@@ -568,8 +683,13 @@ func _on_unit_destroyed(unit: Unit) -> void:
 	views.erase(unit.id)
 	rings.erase(unit.id)
 	reported_arrival.erase(unit.id)
-	if match_hud != null and unit.player_id == PLAYER:
-		match_hud.alert("Unit lost", unit.cell, 2)
+	if unit.player_id == PLAYER:
+		units_lost += 1
+		if match_hud != null:
+			match_hud.alert("Unit lost", unit.cell, 2)
+		Audio.current(get_tree()).interface_cue(&"alert")
+	if objectives != null:
+		objectives.unit_destroyed(unit)
 	var was_selected := selection.selected.has(unit.id)
 	selection.erase_unit(unit.id)
 	if was_selected:
@@ -725,7 +845,9 @@ func _install_match_hud(canvas: CanvasLayer) -> void:
 	match_hud.player = PLAYER
 	match_hud.fog_texture = fog_texture
 	match_hud.settings = settings
-	match_hud.map_name = "%s · %s" % [battlefield.name, Factions.NAMES[player_faction]]
+	match_hud.map_name = "Field training · %s" % battlefield.name if training else (
+		"%s · %s" % [battlefield.name, Factions.NAMES[player_faction]]
+	)
 	match_hud.map_metadata = battlefield.overview
 	match_hud.request_build.connect(func(kind: StringName) -> void:
 		target_kind = -1
@@ -742,27 +864,38 @@ func _install_match_hud(canvas: CanvasLayer) -> void:
 	)
 	match_hud.request_target.connect(_arm_target)
 	match_hud.request_camera.connect(_jump_to_battlefield_sector)
-	match_hud.request_exit.connect(func() -> void:
-		get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn")
-	)
+	match_hud.request_exit.connect(flow.toggle_pause)
 	match_hud.settings_changed.connect(func() -> void: pressed_keys.clear())
 	economy_view.placement_feedback.connect(_report_feedback)
 	simulation.economy.cargo_delivered.connect(func(owner: int, unit_id: int, amount: int) -> void:
 		if owner == PLAYER and simulation.units.has(unit_id):
 			match_hud.alert("Flux delivered +%d" % amount, simulation.units[unit_id].cell, 0)
+			flux_delivered += amount
+			Audio.current(get_tree()).economy_cue(&"flux")
+			if objectives != null:
+				objectives.cargo_delivered(owner)
 	)
 	simulation.economy.structure_completed.connect(func(structure: Structure) -> void:
 		if structure.player_id == PLAYER:
 			match_hud.alert("Construction complete", structure.footprint.position, 1)
+			Audio.current(get_tree()).economy_cue(&"build")
+			if objectives != null:
+				objectives.structure_completed(structure)
 	)
 	simulation.economy.structure_destroyed.connect(func(structure: Structure) -> void:
 		if structure.player_id == PLAYER:
 			match_hud.alert("Structure lost", structure.footprint.position, 2)
+			Audio.current(get_tree()).interface_cue(&"alert")
+		else:
+			enemy_structures_lost += 1
 	)
 	canvas.add_child(match_hud)
 
 
 func _exit_tree() -> void:
+	var audio := Audio.current(get_tree())
+	if battlefield != null and audio != null:
+		audio.set_battlefield(&"")
 	if status.get_parent() == null:
 		status.free()
 
@@ -775,34 +908,8 @@ func _show_outcome(result: Outcome.State) -> void:
 	}
 	var copy: Array = outcomes[result]
 	print("IRON_FRONT_SKIRMISH_RESULT=", copy[0])
-	var canvas := CanvasLayer.new()
-	canvas.layer = 3
-	add_child(canvas)
-	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.04, 0.08, 0.12, 0.78)
-	canvas.add_child(backdrop)
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center := CenterContainer.new()
-	backdrop.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 14)
-	center.add_child(stack)
-	var title := Label.new()
-	title.text = copy[0]
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 46)
-	stack.add_child(title)
-	var detail := Label.new()
-	detail.text = copy[1]
-	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stack.add_child(detail)
-	var replay := Button.new()
-	replay.text = "Play again"
-	replay.pressed.connect(func() -> void: get_tree().reload_current_scene())
-	stack.add_child(replay)
-	replay.grab_focus()
-	var back := Button.new()
-	back.text = "Back to relay"
-	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/boot/foundation.tscn"))
-	stack.add_child(back)
+	var seconds := floori(float(simulation.tick) / Simulation.TICKS_PER_SECOND)
+	var stats := "%d:%02d   ·   Units lost %d   ·   Flux delivered %d   ·   Enemy buildings destroyed %d" % [
+		floori(seconds / 60.0), seconds % 60, units_lost, flux_delivered, enemy_structures_lost,
+	]
+	flow.show_results(copy[0], copy[1], stats, false)
