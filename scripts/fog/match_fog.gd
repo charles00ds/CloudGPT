@@ -7,12 +7,17 @@ const Grid := preload("res://scripts/navigation/match_grid.gd")
 const Profile := preload("res://data/units/slice/combat_profile.gd")
 
 enum State { UNEXPLORED, EXPLORED, VISIBLE }
+const COVERAGE_CACHE_LIMIT := 384
 const STRUCTURE_SIGHT := {&"command_center": 12, &"radar": 16, &"guard_turret": 9}
 
 var revision := 0
 var _grid: Grid
 var _sides: Dictionary[int, Dictionary] = {}
 var _offsets: Dictionary[int, Array] = {}
+var _coverage: Dictionary[Vector3i, Array] = {}
+var _coverage_slots: Array[Vector3i] = []
+var _next_slot := 0
+var _render_changes: Dictionary[int, Dictionary] = {}
 
 
 func _init(grid: Grid) -> void:
@@ -21,6 +26,17 @@ func _init(grid: Grid) -> void:
 
 func track(player: int) -> void:
 	_sides[player] = {"visible": {}, "explored": {}, "sources": {}}
+
+
+func observe_render_changes(player: int) -> void:
+	_render_changes[player] = {}
+
+
+func take_render_changes(player: int) -> Dictionary:
+	var changed: Dictionary = _render_changes.get(player, {})
+	if not changed.is_empty():
+		_render_changes[player] = {}
+	return changed
 
 
 func tracks(player: int) -> bool:
@@ -71,10 +87,10 @@ func refresh(units: Dictionary[int, Unit], economy: Economy) -> void:
 			if structure.kind == &"radar" and not powered:
 				radius = 7
 			locations[-structure.id] = Vector3i(center.x, center.y, radius)
-		_update_sources(_sides[player], locations)
+		_update_sources(_sides[player], locations, _render_changes.get(player))
 
 
-func _update_sources(side: Dictionary, locations: Dictionary[int, Vector3i]) -> void:
+func _update_sources(side: Dictionary, locations: Dictionary[int, Vector3i], render_changes: Variant) -> void:
 	var sources: Dictionary = side.sources
 	var changed := false
 	for key in sources.keys():
@@ -83,6 +99,8 @@ func _update_sources(side: Dictionary, locations: Dictionary[int, Vector3i]) -> 
 			for cell in source.coverage:
 				if side.visible[cell] == 1:
 					side.visible.erase(cell)
+					if render_changes != null:
+						render_changes[cell] = true
 				else:
 					side.visible[cell] -= 1
 			sources.erase(key)
@@ -91,18 +109,38 @@ func _update_sources(side: Dictionary, locations: Dictionary[int, Vector3i]) -> 
 		if sources.has(key):
 			continue
 		var location := locations[key]
-		var origin := Vector2i(location.x, location.y)
-		var coverage: Array[Vector2i] = []
-		for offset: Vector2i in _disk(location.z):
-			var cell := origin + offset
-			if _grid.bounds.has_point(cell) and _grid.has_line_of_sight(origin, cell):
-				side.visible[cell] = side.visible.get(cell, 0) + 1
+		var coverage := _coverage_for(location)
+		for cell: Vector2i in coverage:
+			var count: int = side.visible.get(cell, 0)
+			side.visible[cell] = count + 1
+			if count == 0:
 				side.explored[cell] = true
-				coverage.append(cell)
+				if render_changes != null:
+					render_changes[cell] = true
 		sources[key] = {"location": location, "coverage": coverage}
 		changed = true
 	if changed:
 		revision += 1
+
+
+func _coverage_for(location: Vector3i) -> Array:
+	if _coverage.has(location):
+		return _coverage[location]
+	# Sight occlusion is static terrain. Shared origins can reuse their exact rays.
+	var origin := Vector2i(location.x, location.y)
+	var coverage: Array[Vector2i] = []
+	for offset: Vector2i in _disk(location.z):
+		var cell := origin + offset
+		if _grid.bounds.has_point(cell) and _grid.has_line_of_sight(origin, cell):
+			coverage.append(cell)
+	if _coverage_slots.size() == COVERAGE_CACHE_LIMIT:
+		_coverage.erase(_coverage_slots[_next_slot])
+		_coverage_slots[_next_slot] = location
+		_next_slot = (_next_slot + 1) % COVERAGE_CACHE_LIMIT
+	else:
+		_coverage_slots.append(location)
+	_coverage[location] = coverage
+	return coverage
 
 
 func _disk(radius: int) -> Array:

@@ -8,7 +8,6 @@ var texture: ImageTexture
 var _simulation: Simulation
 var _player: int
 var _image: Image
-var _revision := -1
 
 
 func _init(simulation: Simulation, player: int) -> void:
@@ -16,19 +15,20 @@ func _init(simulation: Simulation, player: int) -> void:
 	_player = player
 	var bounds := simulation.grid.bounds
 	_image = Image.create(bounds.size.x, bounds.size.y, false, Image.FORMAT_RGBA8)
-	_image.fill(COLORS[Fog.State.UNEXPLORED])
-	texture = ImageTexture.create_from_image(_image)
-
-	refresh()
-
-
-func refresh() -> void:
-	if _simulation.fog.revision == _revision:
-		return
-	_revision = _simulation.fog.revision
-	var bounds := _simulation.grid.bounds
 	for y in range(bounds.size.y):
 		for x in range(bounds.size.x):
 			var cell := bounds.position + Vector2i(x, y)
 			_image.set_pixel(x, y, COLORS[_simulation.fog.state_at(_player, cell)])
+	texture = ImageTexture.create_from_image(_image)
+	_simulation.fog.observe_render_changes(_player)
+
+
+func refresh() -> void:
+	var changed := _simulation.fog.take_render_changes(_player)
+	if changed.is_empty():
+		return
+	var origin := _simulation.grid.bounds.position
+	for cell: Vector2i in changed:
+		var local := cell - origin
+		_image.set_pixel(local.x, local.y, COLORS[_simulation.fog.state_at(_player, cell)])
 	texture.update(_image)

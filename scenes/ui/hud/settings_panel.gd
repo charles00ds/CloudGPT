@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const Graphics := preload("res://scripts/ui/settings/graphics_preferences.gd")
 const Audio := preload("res://scripts/audio/session_audio.gd")
 const Kit := preload("res://scripts/ui/components/console_kit.gd")
 const Palette := preload("res://scenes/ui/theme/console_theme.gd")
@@ -16,6 +17,9 @@ var _buttons: Dictionary[StringName, Button] = {}
 var _scale: OptionButton
 var _motion: CheckButton
 var _edge: CheckButton
+var _quality: OptionButton
+var _resolution: OptionButton
+var _shadows: CheckButton
 var _volumes: Dictionary[StringName, HSlider] = {}
 
 
@@ -62,6 +66,7 @@ func _ready() -> void:
 		button.pressed.connect(_begin_capture.bind(action))
 		row.add_child(button)
 		_buttons[action] = button
+	_build_graphics()
 	add_child(Kit.label("Audio", 20))
 	for channel: StringName in Settings.DEFAULT_VOLUMES:
 		_add_volume(channel)
@@ -116,6 +121,43 @@ func _add_toggle(parent: Control, caption: String, changed: Callable) -> CheckBu
 	return toggle
 
 
+func _build_graphics() -> void:
+	add_child(Kit.label("Graphics", 20))
+	var row := Kit.row(10)
+	add_child(row)
+	row.add_child(Kit.label("Preset"))
+	_quality = OptionButton.new()
+	_quality.accessibility_name = "Graphics preset"
+	for caption: String in Settings.QUALITY_PRESETS:
+		_quality.add_item(caption)
+	_quality.item_selected.connect(func(index: int) -> void:
+		settings.apply_quality_preset(index)
+		_refresh_graphics()
+		_save()
+	)
+	row.add_child(_quality)
+	row.add_child(Kit.label("3D resolution"))
+	_resolution = OptionButton.new()
+	_resolution.accessibility_name = "3D resolution"
+	for value: int in Settings.RENDER_SCALES:
+		_resolution.add_item("%d%%" % value)
+	_resolution.item_selected.connect(func(index: int) -> void:
+		settings.render_scale = Settings.RENDER_SCALES[index]
+		_save()
+	)
+	row.add_child(_resolution)
+	_shadows = _add_toggle(row, "Shadows", func(value: bool) -> void:
+		settings.shadows = value
+		_save()
+	)
+
+
+func _refresh_graphics() -> void:
+	_quality.select(settings.quality)
+	_resolution.select(Settings.RENDER_SCALES.find(settings.render_scale))
+	_shadows.set_pressed_no_signal(settings.shadows)
+
+
 func _add_volume(channel: StringName) -> void:
 	var row := Kit.row(10)
 	add_child(row)
@@ -144,6 +186,7 @@ func _refresh() -> void:
 	_scale.select(Settings.UI_SCALES.find(settings.ui_scale))
 	_motion.set_pressed_no_signal(settings.reduced_motion)
 	_edge.set_pressed_no_signal(settings.edge_scroll)
+	_refresh_graphics()
 	for channel in _volumes:
 		var slider := _volumes[channel]
 		var amount: Label = slider.get_meta(&"volume_caption")
@@ -158,6 +201,7 @@ func _refresh() -> void:
 
 
 func _save() -> void:
+	Graphics.apply(get_viewport(), settings)
 	Audio.current(get_tree()).apply_settings(settings)
 	Audio.current(get_tree()).interface_cue(&"confirm")
 	if settings.save_settings() == OK:

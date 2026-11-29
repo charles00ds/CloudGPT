@@ -7,6 +7,10 @@ const Storage = preload("res://scripts/save/settings/settings_storage.gd")
 
 const SCHEMA_VERSION := 1
 const UI_SCALES := [85, 100, 115]
+const RENDER_SCALES := [50, 67, 75, 85, 100]
+const QUALITY_PRESETS := ["Low", "Medium", "High"]
+const PRESET_SCALES := [67, 85, 100]
+const DEFAULT_QUALITY := 1
 const DEFAULT_VOLUMES := {&"Interface": 70, &"Effects": 80, &"Ambience": 45}
 
 enum LoadResult { LOADED, DEFAULTS_MISSING, DEFAULTS_INVALID, DEFAULTS_UNAVAILABLE, DEFAULTS_NEWER }
@@ -14,6 +18,9 @@ enum LoadResult { LOADED, DEFAULTS_MISSING, DEFAULTS_INVALID, DEFAULTS_UNAVAILAB
 var ui_scale: int = 100
 var reduced_motion: bool = false
 var edge_scroll: bool = true
+var quality: int = DEFAULT_QUALITY
+var render_scale: int = 85
+var shadows: bool = false
 
 var _storage: Storage
 var _web: bool
@@ -61,13 +68,13 @@ func load_settings() -> LoadResult:
 func save_settings() -> Error:
 	if _newer_schema:
 		return ERR_UNAVAILABLE
-	if ui_scale not in UI_SCALES:
+	if ui_scale not in UI_SCALES or quality not in range(QUALITY_PRESETS.size()) or render_scale not in RENDER_SCALES:
 		return ERR_INVALID_PARAMETER
 	return _storage.write_document({
 		"version": SCHEMA_VERSION,
 		"preferences": {
 			"ui_scale": ui_scale, "reduced_motion": reduced_motion, "edge_scroll": edge_scroll,
-			"audio_volumes": _volumes,
+			"audio_volumes": _volumes, "quality": quality, "render_scale": render_scale, "shadows": shadows,
 		},
 		"shortcuts": _bindings,
 	})
@@ -77,8 +84,17 @@ func restore_defaults() -> void:
 	ui_scale = 100
 	reduced_motion = false
 	edge_scroll = true
+	apply_quality_preset(DEFAULT_QUALITY)
 	_bindings = Shortcuts.defaults(_web)
 	_volumes = DEFAULT_VOLUMES.duplicate()
+
+
+func apply_quality_preset(index: int) -> void:
+	if index < 0 or index >= QUALITY_PRESETS.size():
+		return
+	quality = index
+	render_scale = PRESET_SCALES[index]
+	shadows = index == QUALITY_PRESETS.size() - 1
 
 
 func volume(channel: StringName) -> int:
@@ -122,6 +138,15 @@ func _apply_preferences(preferences: Dictionary) -> void:
 	var scroll: Variant = preferences.get("edge_scroll")
 	if scroll is bool:
 		edge_scroll = scroll
+	var preset: Variant = preferences.get("quality")
+	if (preset is int or preset is float) and preset == floorf(float(preset)):
+		apply_quality_preset(int(preset))
+	var resolution: Variant = preferences.get("render_scale")
+	if (resolution is int or resolution is float) and resolution == floorf(float(resolution)) and int(resolution) in RENDER_SCALES:
+		render_scale = int(resolution)
+	var saved_shadows: Variant = preferences.get("shadows")
+	if saved_shadows is bool:
+		shadows = saved_shadows
 	var audio: Variant = preferences.get("audio_volumes")
 	if audio is Dictionary:
 		for channel in DEFAULT_VOLUMES:

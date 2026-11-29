@@ -1,6 +1,7 @@
 extends Node3D
 ## Test-arena adapter. The model owns commands, movement and state.
 
+const Graphics := preload("res://scripts/ui/settings/graphics_preferences.gd")
 const Audio := preload("res://scripts/audio/session_audio.gd")
 const Factions := preload("res://data/factions/match_factions.gd")
 const Profile := preload("res://data/units/slice/combat_profile.gd")
@@ -9,6 +10,7 @@ const Command := preload("res://scripts/commands/match_command.gd")
 const Simulation := preload("res://scripts/simulation/match_simulation.gd")
 const Selection := preload("res://scripts/selection/match_selection.gd")
 const SelectionOverlay := preload("res://scripts/selection/selection_overlay.gd")
+const UnitMeshBatches := preload("res://scenes/units/unit_mesh_batches.gd")
 const Unit := preload("res://scripts/simulation/match_unit.gd")
 const Structure := preload("res://scripts/construction/match_structure.gd")
 const CombatFeedback := preload("res://scenes/units/combat_feedback.gd")
@@ -54,6 +56,10 @@ var status := Label.new()
 var overlay := SelectionOverlay.new()
 var views: Dictionary[int, Node3D] = {}
 var rings: Dictionary[int, MeshInstance3D] = {}
+var _ring_meshes: Dictionary[Color, TorusMesh] = {}
+var _unit_assets: Dictionary[String, PackedScene] = {}
+var _visibility_tick := -1
+var _unit_batches: UnitMeshBatches
 var pressed_keys: Dictionary[int, StringName] = {}
 var match_hud: MatchHud
 var settings: Settings
@@ -64,6 +70,9 @@ var pointer_down: bool = false
 var pointer_seen := false
 var attack_target_pending: bool = false
 var focused: bool = true
+var _tab_hidden := false
+var _browser_document: JavaScriptObject
+var _visibility_callback: JavaScriptObject
 var accumulator: float = 0.0
 var last_group: int = 0
 var last_group_msec: int = 0
@@ -95,6 +104,9 @@ func _ready() -> void:
 		seed = battlefield.seed if training else int(get_tree().get_meta(&"skirmish_seed", battlefield.seed))
 	simulation = Simulation.new(bounds, blocked, seed)
 	_build_stage(blocked)
+	if battlefield != null:
+		_unit_batches = UnitMeshBatches.new()
+		add_child(_unit_batches)
 	simulation.unit_added.connect(_on_unit_added)
 	add_child(flow)
 	flow.paused_changed.connect(_on_pause)
@@ -134,11 +146,13 @@ func _ready() -> void:
 	simulation.command_resolved.connect(_show_result)
 	simulation.unit_stepped.connect(_on_unit_step)
 	settings = Preferences.current(get_tree())
+	Graphics.apply(get_viewport(), settings)
 	_build_overlay()
 	if training:
 		_install_training()
 	if battlefield != null:
 		Audio.current(get_tree()).set_battlefield(battlefield_id)
+	_watch_browser_visibility()
 	add_child(economy_view)
 	economy_view.initialize(simulation, PLAYER, match_hud == null)
 	economy_view.order_requested.connect(_issue_economy)
@@ -216,7 +230,7 @@ func _on_pause(paused: bool) -> void:
 	overlay.is_dragging = false
 	overlay.queue_redraw()
 	pointer_down = false
-	Audio.current(get_tree()).pause_battlefield(paused)
+	Audio.current(get_tree()).pause_battlefield(paused or _tab_hidden or not focused)
 	Audio.current(get_tree()).interface_cue(&"cancel" if paused else &"confirm")
 	if match_hud != null:
 		match_hud.visible = not paused
@@ -264,7 +278,7 @@ func _spawn_test_arena() -> void:
 
 
 func _process(delta: float) -> void:
-	if not focused or flow.paused or flow.finished or (match_hud != null and match_hud.settings_open()):
+	if not focused or _tab_hidden or flow.paused or flow.finished or (match_hud != null and match_hud.settings_open()):
 		return
 	accumulator += minf(delta, Simulation.TICK_SECONDS * 4.0)
 	while accumulator >= Simulation.TICK_SECONDS:
@@ -274,20 +288,59 @@ func _process(delta: float) -> void:
 	if fog_texture != null:
 		fog_texture.refresh()
 		terrain.update_fog(simulation.fog, PLAYER)
-	_refresh_unit_visibility()
+	if simulation.tick != _visibility_tick:
+		_refresh_unit_visibility()
+		_visibility_tick = simulation.tick
 	for id in views:
+		var view := views[id]
+		if not view.visible:
+			continue
 		var unit := simulation.units[id]
+		if unit.previous_cell == unit.cell:
+			continue
 		var elapsed: float = float(simulation.tick - unit.step_tick) + accumulator / Simulation.TICK_SECONDS
 		var weight := clampf(elapsed / unit.step_ticks, 0.0, 1.0)
 		if unit.player_id != PLAYER and not simulation.fog.is_visible(PLAYER, unit.previous_cell):
 			weight = 1.0
-		views[id].position = _cell_position(unit.previous_cell).lerp(_cell_position(unit.cell), weight)
+		var position := _cell_position(unit.previous_cell).lerp(_cell_position(unit.cell), weight)
+		if view.position != position:
+			view.position = position
+			if _unit_batches != null:
+				_unit_batches.move_unit(id, position)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		focused = false
-		accumulator = 0.0
+		_update_suspension()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		focused = true
+		_update_suspension()
+
+
+func _watch_browser_visibility() -> void:
+	if not OS.has_feature("web"):
+		return
+	_browser_document = JavaScriptBridge.get_interface("document")
+	if _browser_document == null:
+		return
+	_visibility_callback = JavaScriptBridge.create_callback(_on_browser_visibility)
+	_browser_document.addEventListener("visibilitychange", _visibility_callback)
+	_on_browser_visibility([])
+
+
+func _on_browser_visibility(_arguments: Array) -> void:
+	var was_hidden := _tab_hidden
+	_tab_hidden = bool(_browser_document.hidden)
+	if was_hidden == _tab_hidden:
+		return
+	_update_suspension()
+	print("IRON_FRONT_TAB_HIDDEN=", _tab_hidden)
+
+
+func _update_suspension() -> void:
+	accumulator = 0.0
+	if not focused or _tab_hidden:
 		pressed_keys.clear()
 		pointer_down = false
 		pointer_seen = false
@@ -295,8 +348,10 @@ func _notification(what: int) -> void:
 		target_kind = -1
 		overlay.is_dragging = false
 		overlay.queue_redraw()
-	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
-		focused = true
+	if is_inside_tree() and battlefield != null:
+		var audio := Audio.current(get_tree())
+		if audio != null:
+			audio.pause_battlefield(not focused or _tab_hidden or flow.paused or flow.finished)
 
 
 func _input(event: InputEvent) -> void:
@@ -310,7 +365,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if flow.finished:
+	if _tab_hidden or flow.finished:
 		return
 	if flow.paused:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -635,6 +690,7 @@ func _build_stage(blocked: Array[Vector2i]) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-54.0, -30.0, 0.0)
 	sun.light_energy = 1.2
+	sun.add_to_group(Graphics.SHADOW_LIGHTS)
 	add_child(sun)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 24.0 if battlefield != null else 20.0
@@ -679,6 +735,8 @@ func _on_unit_added(unit: Unit) -> void:
 
 
 func _on_unit_destroyed(unit: Unit) -> void:
+	if _unit_batches != null:
+		_unit_batches.remove_unit(unit.id)
 	views[unit.id].queue_free()
 	views.erase(unit.id)
 	rings.erase(unit.id)
@@ -705,23 +763,28 @@ func _build_unit(id: int, owner: int, cell: Vector2i, kind: StringName) -> void:
 	var color: Color = Factions.COLORS[faction]
 	if battlefield != null and Profile.UNITS.has(kind):
 		var model: String = Profile.UNITS[kind].model
-		var asset := load("res://assets/models/%s/units/%s.glb" % [faction, model]) as PackedScene
-		if asset != null:
-			var figure := asset.instantiate() as Node3D
-			figure.scale = Vector3.ONE * 0.43
-			view.add_child(figure)
+		var asset_path := "res://assets/models/%s/units/%s.glb" % [faction, model]
+		if not _unit_assets.has(asset_path):
+			_unit_assets[asset_path] = load(asset_path) as PackedScene
+		var asset := _unit_assets[asset_path]
+		if asset == null or not _unit_batches.register_unit(id, asset_path, asset):
+			_add_training_model(view, kind, color)
 	else:
 		_add_training_model(view, kind, color)
 	view.visible = owner == PLAYER or simulation.fog.is_visible(PLAYER, cell)
+	if _unit_batches != null:
+		_unit_batches.set_unit_visible(id, view.visible, view.position)
 
 	var ring := MeshInstance3D.new()
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.39
-	ring_mesh.outer_radius = 0.46
-	ring_mesh.rings = 16
-	ring_mesh.ring_segments = 6
-	ring_mesh.material = _material(color, true)
-	ring.mesh = ring_mesh
+	if not _ring_meshes.has(color):
+		var ring_mesh := TorusMesh.new()
+		ring_mesh.inner_radius = 0.39
+		ring_mesh.outer_radius = 0.46
+		ring_mesh.rings = 16
+		ring_mesh.ring_segments = 6
+		ring_mesh.material = _material(color, true)
+		_ring_meshes[color] = ring_mesh
+	ring.mesh = _ring_meshes[color]
 	ring.position.y = 0.03
 	ring.visible = false
 	view.add_child(ring)
@@ -746,7 +809,15 @@ func _add_training_model(view: Node3D, kind: StringName, color: Color) -> void:
 func _refresh_unit_visibility() -> void:
 	for id in views:
 		var unit := simulation.units[id]
-		views[id].visible = unit.player_id == PLAYER or simulation.fog.is_visible(PLAYER, unit.cell)
+		var view := views[id]
+		var visible := unit.player_id == PLAYER or simulation.fog.is_visible(PLAYER, unit.cell)
+		if visible == view.visible:
+			continue
+		view.visible = visible
+		if visible:
+			view.position = _cell_position(unit.cell)
+		if _unit_batches != null:
+			_unit_batches.set_unit_visible(id, visible, view.position)
 
 
 func _box(dimensions: Vector3, color: Color) -> MeshInstance3D:
@@ -893,6 +964,10 @@ func _install_match_hud(canvas: CanvasLayer) -> void:
 
 
 func _exit_tree() -> void:
+	if _browser_document != null and _visibility_callback != null:
+		_browser_document.removeEventListener("visibilitychange", _visibility_callback)
+		_visibility_callback = null
+		_browser_document = null
 	var audio := Audio.current(get_tree())
 	if battlefield != null and audio != null:
 		audio.set_battlefield(&"")
