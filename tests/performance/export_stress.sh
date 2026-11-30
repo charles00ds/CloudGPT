@@ -17,10 +17,15 @@ mkdir -p "$destination"
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 git -C "$root" archive "$commit" | tar -x -C "$staging"
-cp "$root/tests/performance/"stress_match.{gd,tscn} "$staging/scenes/match/"
-sed -i 's@res://tests/performance/stress_match.gd@res://scenes/match/stress_match.gd@' "$staging/scenes/match/stress_match.tscn"
-sed -i 's@^run/main_scene=.*@run/main_scene="res://scenes/match/stress_match.tscn"@' "$staging/project.godot"
+cp "$staging/tests/performance/stress_match.gd" "$staging/scenes/match/"
+sed 's@res://tests/performance/stress_match.gd@res://scenes/match/stress_match.gd@' \
+    "$staging/tests/performance/stress_match.tscn" > "$staging/scenes/match/stress_match.tscn"
+sed 's@^run/main_scene=.*@run/main_scene="res://scenes/match/stress_match.tscn"@' \
+    "$staging/project.godot" > "$staging/project.godot.qa"
+mv "$staging/project.godot.qa" "$staging/project.godot"
 godot="${GODOT_BIN:-godot}"
 "$godot" --headless --path "$staging" --import
 "$godot" --headless --path "$staging" --export-release Web "$destination/index.html"
 test -s "$destination/index.wasm"
+printf '{"format":1,"fixture":"dustline-200-unit-stress","source_commit":"%s"}\n' \
+    "$commit" > "$destination/qa-fixture.json"
