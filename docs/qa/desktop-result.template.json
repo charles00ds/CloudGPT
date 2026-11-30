@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "recorded_at": null,
+  "candidate": {
+    "version": "v0.1.0-rc.1",
+    "source_commit": "44dacf3884f40a0e8887dee0e69ecfa4152a2b2b",
+    "zip_sha256": "87ad528f643e1683f9c411cb4c1abbd1aa643c8629b91b8e4794daec2864b078",
+    "integrity_verified": false
+  },
+  "desktop": {
+    "browser_product": null,
+    "browser_build_from_about": null,
+    "os_and_version": null,
+    "cpu": null,
+    "gpu": null,
+    "gpu_mode": "unknown",
+    "gpu_confirmation_source": null,
+    "quality_and_resolution_scale": null
+  },
+  "gameplay": {
+    "https_wasm_and_input": "unrun",
+    "training_to_operations": "unrun",
+    "keyboard_and_browser_controls": "unrun",
+    "rules_and_full_match_rematch": "unrun",
+    "focus_fullscreen_audio_and_storage": "unrun",
+    "failed_load_retry": "unrun",
+    "skirmishes": [],
+    "errors_and_observations": []
+  },
+  "stress": {
+    "frame_sample": null,
+    "first_fixture_console_sample": null,
+    "last_fixture_console_sample": null,
+    "memory_bytes": null,
+    "memory_metric_scope_and_time": null,
+    "result": "unrun"
+  },
+  "live_match_soak": {
+    "frame_sample": null,
+    "result_and_restarts": null,
+    "memory_bytes": null,
+    "memory_metric_scope_and_time": null,
+    "errors": []
+  },
+  "release_gate": "unverified"
+}
