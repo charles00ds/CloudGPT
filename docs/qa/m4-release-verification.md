@@ -69,7 +69,7 @@ Release sign-off still needs 720p target-hardware measurements for the 200-unit 
 
 ## Reproduce
 
-For the remaining target-device evidence, use the [desktop release procedure](desktop-release-run.md) and its JSON result record. It keeps exact candidate gameplay separate from the same-source 200-unit stress export, and records the browser, graphics mode and measured viewport with each sample.
+AgentHub task #23 tracks the remaining target-device evidence. Use the [desktop release procedure](desktop-release-run.md) and its JSON result record. It keeps exact candidate gameplay separate from the same-source 200-unit stress export, and records the browser, graphics mode and measured viewport with each sample.
 
 Install the pinned Godot 4.7.2 Web templates and Playwright described in [the toolchain guide](../toolchain.md). Run `bash web/ci/check-web.sh` with `CHROMIUM_BIN` pointing at the browser executable, then serve the exact production export with the HTTPS preview. The focused browser suites are `tests/maps/integration/browser_skirmish.py`, `tests/factions/browser_roster_smoke.py`, `tests/ui/hud/browser_hud_smoke.py`, `tests/tutorial/browser_training.py`, `tests/performance/browser_resilience.py`, and `web/smoke/dustline_match.py`. Pass the HTTPS preview URL and `--self-signed` to each. The 12-case matrix extends the six stock map/difficulty cases by selecting Forge as the alternate faction on the first setup option and requiring the corresponding `IRON_FRONT_BATTLEFIELD_FACTION` marker.
 

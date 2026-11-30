@@ -45,4 +45,4 @@ On the running fixture page, paste [the frame sampler](../../tests/performance/d
 
 Record memory using an available OS or browser diagnostic, with bytes, included processes, timing and metric. If accessible, capture the browser, renderer and GPU process memory on a clean browser session, and distinguish device or browser process metrics from JS heap and Godot allocator totals. A JS heap reading alone cannot verify the 512 MB budget. Compare the real fixture measurements against the 30 FPS and 512 MB targets, and include the 30-minute live match result. Use `null` for unavailable measurements. Keep evidence separate for candidate gameplay, fixture performance and verified production hosting.
 
-Save each completed JSON record and its supporting logs with task #13. Credentials, machine serial numbers and user data do not belong in QA evidence.
+Save each completed JSON record and its supporting logs with the outstanding desktop and integrated-GPU verification in AgentHub task #23. Credentials, machine serial numbers and user data do not belong in QA evidence.
